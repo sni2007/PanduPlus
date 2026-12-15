@@ -38,12 +38,10 @@
     border: 1px solid var(--border-card); color: var(--accent-blue);
     font-size: 11px; font-weight: 800; cursor: pointer;
   }
-
   .view-panel { flex: 1; display: none; padding: 12px; }
   .view-panel.active { display: grid; }
   #panelHome { grid-template-columns: 1.35fr 1fr 1fr; grid-template-rows: 1fr 1.05fr; gap: 12px; }
   .sub-panel { grid-template-columns: 1fr; grid-template-rows: 1fr; }
-
   .card {
     background: var(--bg-card); border: 1px solid var(--border-card); border-radius: 18px;
     padding: 16px; display: flex; flex-direction: column; justify-content: space-between;
@@ -57,7 +55,6 @@
   .pill { padding: 3px 9px; border-radius: 20px; font-size: 11px; font-weight: 600; background: var(--bg-card-inner); color: var(--text-main); border: none; }
   .pill-green { background: var(--accent-green-bg); color: var(--accent-green); }
   .pill-amber { background: rgba(245, 158, 11, 0.15); color: var(--accent-amber); }
-
   .solat-hero { display: flex; justify-content: space-between; align-items: center; margin: 6px 0; }
   .solat-name { font-size: 26px; font-weight: 800; }
   .solat-time { font-size: 28px; font-weight: 800; color: var(--accent-amber); }
@@ -68,14 +65,12 @@
   .s-item { font-size: 11px; color: var(--text-muted); }
   .s-item strong { display: block; font-size: 12px; color: var(--text-main); margin-top: 2px; }
   .s-item.next, .s-item.next strong { color: var(--accent-amber); }
-
   .clock-big { font-size: 42px; font-weight: 800; letter-spacing: -1px; line-height: 1.05; margin-top: 4px; }
   .date-sub { font-size: 13px; color: var(--text-muted); margin-top: 4px; }
   .brand-tag { font-size: 12px; font-weight: 800; color: var(--accent-green); }
   .weather-main { display: flex; align-items: center; gap: 12px; margin: 4px 0; }
   .weather-desc { font-size: 14px; font-weight: 600; }
   .weather-sub { font-size: 12px; color: var(--text-muted); }
-
   .radio-card { background: linear-gradient(145deg, #2b141a 0%, #131820 75%); border-color: #3d1e26; }
   .station-title { font-size: 18px; font-weight: 700; margin-top: 6px; }
   .station-sub { font-size: 12px; color: #fca5a5; }
@@ -88,7 +83,6 @@
     width: 36px; height: 36px; border-radius: 50%; background: var(--accent-green);
     color: #000; font-weight: bold; border: none; cursor: pointer;
   }
-
   .speed-center { text-align: center; margin: auto 0; }
   .speed-num { font-size: 54px; font-weight: 900; line-height: 1; }
   .speed-unit { font-size: 12px; color: var(--text-muted); font-weight: 700; margin-top: 2px; }
@@ -96,7 +90,6 @@
     text-align: center; font-size: 12px; font-weight: 700; padding: 6px;
     border-radius: 10px; background: var(--accent-green-bg); color: var(--accent-green);
   }
-
   .video-box {
     flex: 1; margin-top: 8px; border-radius: 12px; background: var(--bg-card-inner);
     display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -113,7 +106,6 @@
   }
   .toggle-off { background: #334155; color: #cbd5e1; }
   .toggle-on { background: var(--accent-green); color: #000; }
-
   .grid-choices {
     display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 12px; flex: 1;
   }
@@ -123,7 +115,6 @@
     gap: 8px; font-size: 15px; font-weight: 700; cursor: pointer;
   }
   .choice-tile:active { border-color: var(--accent-green); }
-
   .modal-overlay {
     position: fixed; inset: 0; background: rgba(0,0,0,0.82);
     display: none; align-items: center; justify-content: center; z-index: 99; padding: 20px;
@@ -139,7 +130,7 @@
 </head>
 <body>
 
-  <aside class="sidebar">
+  <div class="sidebar">
     <button class="nav-btn active" id="btnHome" onclick="switchTab('Home')"><span class="nav-icon">⊞</span><span id="navHome">Utama</span></button>
     <button class="nav-btn" id="btnVideo" onclick="switchTab('Video')"><span class="nav-icon">▶</span><span id="navVideo">Video</span></button>
     <button class="nav-btn" id="btnTv" onclick="switchTab('Tv')"><span class="nav-icon">📺</span><span id="navTv">TV</span></button>
@@ -149,13 +140,13 @@
       <button class="lang-btn" id="langToggle" onclick="toggleLanguage()">BM</button>
       <span class="pill pill-amber" id="planPill">FREE</span>
     </div>
-  </aside>
+  </div>
 
-  <main class="view-panel active" id="panelHome">
-    <section class="card">
+  <div class="view-panel active" id="panelHome">
+    <div class="card">
       <div class="card-header">
         <span id="hdrSolat">Waktu Solat Seterusnya</span>
-        <span class="pill pill-green" id="solatCountdown">Dalam 1j 42m</span>
+        <span class="pill pill-green" id="solatCountdown">Dalam 1j 16m</span>
       </div>
       <div class="solat-hero">
         <div>
@@ -171,21 +162,21 @@
         <div class="s-item"><span id="lblMaghrib">Maghrib</span><strong>7:19</strong></div>
         <div class="s-item"><span id="lblIsyak">Isyak</span><strong>8:32</strong></div>
       </div>
-    </section>
+    </div>
 
-    <section class="card">
+    <div class="card">
       <div class="card-header">
         <span class="brand-tag">● PANDU+</span>
         <span class="pill" id="gpsPill">GPS AKTIF</span>
       </div>
       <div>
-        <div class="clock-big" id="clock">11:45</div>
+        <div class="clock-big" id="clock">11:49</div>
         <div class="date-sub" id="dateText">Selasa, 15 Dis 2026</div>
       </div>
       <div style="font-size:11px; color:var(--text-muted);">Putrajaya, Malaysia</div>
-    </section>
+    </div>
 
-    <section class="card">
+    <div class="card">
       <div class="card-header">
         <span id="hdrWeather">Cuaca Semasa</span>
         <span class="pill">29°C</span>
