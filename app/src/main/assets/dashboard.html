@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pandu+ Dashboard</title>
+<style>
+  :root {
+    --bg-main: #090c10; --bg-sidebar: #0d1117; --bg-card: #131820;
+    --bg-card-inner: #1b222c; --border-card: #222b38; --text-main: #f8fafc;
+    --text-muted: #8b949e; --accent-green: #10b981; --accent-green-bg: rgba(16, 185, 129, 0.15);
+    --accent-amber: #f59e0b; --accent-red: #ef4444; --accent-blue: #38bdf8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  body {
+    background: var(--bg-main); color: var(--text-main);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    display: flex; height: 100vh; width: 100vw; overflow: hidden;
+  }
+  .sidebar {
+    width: 74px; background: var(--bg-sidebar); border-right: 1px solid var(--border-card);
+    display: flex; flex-direction: column; align-items: center; padding: 12px 0; gap: 10px;
+  }
+  .nav-btn {
+    width: 54px; height: 48px; border-radius: 14px; background: transparent;
+    border: 1px solid transparent; color: var(--text-muted);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    font-size: 10px; gap: 3px; cursor: pointer;
+  }
+  .nav-btn.active {
+    background: var(--accent-green-bg); border-color: var(--accent-green);
+    color: var(--accent-green); font-weight: bold;
+  }
+  .nav-icon { font-size: 18px; }
+  .sidebar-bottom { margin-top: auto; display: flex; flex-direction: column; gap: 8px; align-items: center; }
+  .lang-btn {
+    width: 48px; padding: 5px 0; border-radius: 10px; background: var(--bg-card-inner);
+    border: 1px solid var(--border-card); color: var(--accent-blue);
+    font-size: 11px; font-weight: 800; cursor: pointer;
+  }
+
+  .view-panel { flex: 1; display: none; padding: 12px; }
+  .view-panel.active { display: grid; }
+  #panelHome { grid-template-columns: 1.35fr 1fr 1fr; grid-template-rows: 1fr 1.05fr; gap: 12px; }
+  .sub-panel { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+
+  .card {
+    background: var(--bg-card); border: 1px solid var(--border-card); border-radius: 18px;
+    padding: 16px; display: flex; flex-direction: column; justify-content: space-between;
+    position: relative; overflow: hidden;
+  }
+  .card-header {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 11px; font-weight: 700; letter-spacing: 0.6px;
+    color: var(--text-muted); text-transform: uppercase;
+  }
+  .pill { padding: 3px 9px; border-radius: 20px; font-size: 11px; font-weight: 600; background: var(--bg-card-inner); color: var(--text-main); border: none; }
+  .pill-green { background: var(--accent-green-bg); color: var(--accent-green); }
+  .pill-amber { background: rgba(245, 158, 11, 0.15); color: var(--accent-amber); }
+
+  .solat-hero { display: flex; justify-content: space-between; align-items: center; margin: 6px 0; }
+  .solat-name { font-size: 26px; font-weight: 800; }
+  .solat-time { font-size: 28px; font-weight: 800; color: var(--accent-amber); }
+  .solat-list {
+    display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px;
+    background: var(--bg-card-inner); padding: 8px; border-radius: 12px; text-align: center;
+  }
+  .s-item { font-size: 11px; color: var(--text-muted); }
+  .s-item strong { display: block; font-size: 12px; color: var(--text-main); margin-top: 2px; }
+  .s-item.next, .s-item.next strong { color: var(--accent-amber); }
+
+  .clock-big { font-size: 42px; font-weight: 800; letter-spacing: -1px; line-height: 1.05; margin-top: 4px; }
+  .date-sub { font-size: 13px; color: var(--text-muted); margin-top: 4px; }
+  .brand-tag { font-size: 12px; font-weight: 800; color: var(--accent-green); }
+  .weather-main { display: flex; align-items: center; gap: 12px; margin: 4px 0; }
+  .weather-desc { font-size: 14px; font-weight: 600; }
+  .weather-sub { font-size: 12px; color: var(--text-muted); }
+
+  .radio-card { background: linear-gradient(145deg, #2b141a 0%, #131820 75%); border-color: #3d1e26; }
+  .station-title { font-size: 18px; font-weight: 700; margin-top: 6px; }
+  .station-sub { font-size: 12px; color: #fca5a5; }
+  .media-controls {
+    display: flex; align-items: center; justify-content: space-between;
+    background: rgba(0,0,0,0.3); padding: 8px 14px; border-radius: 12px;
+  }
+  .ctrl-btn { font-size: 18px; color: #fff; background: none; border: none; cursor: pointer; padding: 4px 10px; }
+  .play-btn {
+    width: 36px; height: 36px; border-radius: 50%; background: var(--accent-green);
+    color: #000; font-weight: bold; border: none; cursor: pointer;
+  }
+
+  .speed-center { text-align: center; margin: auto 0; }
+  .speed-num { font-size: 54px; font-weight: 900; line-height: 1; }
+  .speed-unit { font-size: 12px; color: var(--text-muted); font-weight: 700; margin-top: 2px; }
+  .speed-status {
+    text-align: center; font-size: 12px; font-weight: 700; padding: 6px;
+    border-radius: 10px; background: var(--accent-green-bg); color: var(--accent-green);
+  }
+
+  .video-box {
+    flex: 1; margin-top: 8px; border-radius: 12px; background: var(--bg-card-inner);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; padding: 12px; border: 1px dashed #334155; cursor: pointer;
+  }
+  .drive-toggle-bar {
+    display: flex; justify-content: space-between; align-items: center;
+    background: var(--bg-card-inner); border: 1px solid var(--border-card);
+    padding: 10px 14px; border-radius: 12px; margin-top: 10px;
+  }
+  .toggle-btn {
+    padding: 6px 14px; border-radius: 20px; font-size: 12px; font-weight: 800;
+    border: none; cursor: pointer;
+  }
+  .toggle-off { background: #334155; color: #cbd5e1; }
+  .toggle-on { background: var(--accent-green); color: #000; }
+
+  .grid-choices {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 12px; flex: 1;
+  }
+  .choice-tile {
+    background: var(--bg-card-inner); border: 1px solid var(--border-card); border-radius: 14px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 8px; font-size: 15px; font-weight: 700; cursor: pointer;
+  }
+  .choice-tile:active { border-color: var(--accent-green); }
+
+  .modal-overlay {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.82);
+    display: none; align-items: center; justify-content: center; z-index: 99; padding: 20px;
+  }
+  .modal-card {
+    background: var(--bg-card); border: 1px solid var(--accent-amber);
+    border-radius: 18px; padding: 22px; max-width: 440px; text-align: center;
+  }
+  .modal-actions { display: flex; gap: 12px; justify-content: center; margin-top: 16px; }
+  .btn-confirm { background: var(--accent-green); color: #000; font-weight: 800; padding: 10px 18px; border-radius: 10px; border: none; cursor: pointer; }
+  .btn-cancel { background: var(--bg-card-inner); color: #fff; font-weight: 700; padding: 10px 18px; border-radius: 10px; border: 1px solid var(--border-card); cursor: pointer; }
+</style>
+</head>
+<body>
+
+  <aside class="sidebar">
+    <button class="nav-btn active" id="btnHome" onclick="switchTab('Home')"><span class="nav-icon">⊞</span><span id="navHome">Utama</span></button>
+    <button class="nav-btn" id="btnVideo" onclick="switchTab('Video')"><span class="nav-icon">▶</span><span id="navVideo">Video</span></button>
+    <button class="nav-btn" id="btnTv" onclick="switchTab('Tv')"><span class="nav-icon">📺</span><span id="navTv">TV</span></button>
+    <button class="nav-btn" id="btnRadio" onclick="switchTab('Radio')"><span class="nav-icon">📻</span><span id="navRadio">Radio</span></button>
+    <button class="nav-btn" id="btnStops" onclick="switchTab('Stops')"><span class="nav-icon">🕌</span><span id="navStops">Singgah</span></button>
+    <div class="sidebar-bottom">
+      <button class="lang-btn" id="langToggle" onclick="toggleLanguage()">BM</button>
+      <span class="pill pill-amber" id="planPill">FREE</span>
+    </div>
+  </aside>
+
+  <main class="view-panel active" id="panelHome">
+    <section class="card">
+      <div class="card-header">
+        <span id="hdrSolat">Waktu Solat Seterusnya</span>
+        <span class="pill pill-green" id="solatCountdown">Dalam 1j 42m</span>
+      </div>
+      <div class="solat-hero">
+        <div>
+          <div class="solat-name" id="nextSolatName">Zohor</div>
+          <div style="font-size:11px; color:var(--text-muted);" id="solatZone">Zon WLY01 • Putrajaya & KL</div>
+        </div>
+        <div class="solat-time">1:05 PM</div>
+      </div>
+      <div class="solat-list">
+        <div class="s-item"><span id="lblSubuh">Subuh</span><strong>5:48</strong></div>
+        <div class="s-item next"><span id="lblZohor">Zohor</span><strong>1:05</strong></div>
+        <div class="s-item"><span id="lblAsar">Asar</span><strong>4:28</strong></div>
+        <div class="s-item"><span id="lblMaghrib">Maghrib</span><strong>7:19</strong></div>
+        <div class="s-item"><span id="lblIsyak">Isyak</span><strong>8:32</strong></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <span class="brand-tag">● PANDU+</span>
+        <span class="pill" id="gpsPill">GPS AKTIF</span>
+      </div>
+      <div>
+        <div class="clock-big" id="clock">11:01</div>
+        <div class="date-sub" id="dateText">Selasa, 15 Dis 2026</div>
+      </div>
+      <div style="font-size:11px; color:var(--text-muted);">Putrajaya, Malaysia</div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <span id="hdrWeather">Cuaca Semasa</span>
+        <span class="pill">29°C</span>
+      </div>
+      <div class="weather-main">
+        <span style="font-size:34px;">⛅</span>
+        <div>
+          <div class="weather-desc" id="weatherDesc">Cerah Berawan</div>
+          <div class="weather-sub" id="weatherSub">Kelembapan 74% • Angin 11 km/j</div>
+        </div>
