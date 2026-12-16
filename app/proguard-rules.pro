@@ -1,0 +1,4 @@
+-keep class androidx.car.app.** { *; }
+-dontwarn androidx.car.app.**
+-keep class com.panduplus.app.service.** { *; }
+-keep class com.panduplus.app.data.** { *; }
