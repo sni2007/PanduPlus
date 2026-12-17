@@ -196,6 +196,15 @@ private fun PanduPlusCockpit(
         mutableStateOf(false)
     }
 
+    // State navigasi dalaman PanduPlus.
+    var showNavigationDialog by remember {
+        mutableStateOf(false)
+    }
+
+    var routeGeometry by remember {
+        mutableStateOf<String?>(null)
+    }
+
     var hasLocationPermission by remember {
         mutableStateOf(hasLocationPermission(context))
     }
@@ -216,7 +225,7 @@ private fun PanduPlusCockpit(
             }
         }
 
-    // Jam dan tarikh
+    // Jam dan tarikh.
     LaunchedEffect(Unit) {
         while (true) {
             currentTime = getClock()
@@ -225,7 +234,7 @@ private fun PanduPlusCockpit(
         }
     }
 
-    // GPS dan telemetry
+    // GPS dan telemetry.
     LaunchedEffect(hasLocationPermission) {
         if (hasLocationPermission) {
             gpsStatus = "MENCARI SATELIT"
@@ -243,7 +252,7 @@ private fun PanduPlusCockpit(
         }
     }
 
-    // Cuaca, waktu solat dan harga petrol
+    // Cuaca, waktu solat dan harga petrol.
     LaunchedEffect(Unit) {
         while (true) {
             try {
@@ -298,12 +307,14 @@ private fun PanduPlusCockpit(
                             reading = reading,
                             gpsStatus = gpsStatus,
                             destination = destination,
+                            routeGeometry = routeGeometry,
                             onOpenMaps = {
-                                openGoogleMaps(
-                                    context,
-                                    destination,
-                                    reading,
-                                    autoSplit
+                                openInternalNavigation(
+                                    context = context,
+                                    gpsStatus = gpsStatus,
+                                    onOpenNavigation = {
+                                        showNavigationDialog = true
+                                    }
                                 )
                             },
                             onEnableGps = {
@@ -336,12 +347,14 @@ private fun PanduPlusCockpit(
                             reading = reading,
                             gpsStatus = gpsStatus,
                             destination = destination,
+                            routeGeometry = routeGeometry,
                             onOpenMaps = {
-                                openGoogleMaps(
-                                    context,
-                                    destination,
-                                    reading,
-                                    autoSplit
+                                openInternalNavigation(
+                                    context = context,
+                                    gpsStatus = gpsStatus,
+                                    onOpenNavigation = {
+                                        showNavigationDialog = true
+                                    }
                                 )
                             },
                             onEnableGps = {
@@ -371,6 +384,7 @@ private fun PanduPlusCockpit(
         }
     }
 
+    // Tetapan PanduPlus.
     if (showSettings) {
         SettingsDialog(
             fullScreen = fullScreen,
@@ -404,15 +418,37 @@ private fun PanduPlusCockpit(
                 ).show()
             },
             onOpenMaps = {
-                openGoogleMaps(
-                    context,
-                    destination,
-                    reading,
-                    autoSplit
+                openInternalNavigation(
+                    context = context,
+                    gpsStatus = gpsStatus,
+                    onOpenNavigation = {
+                        showSettings = false
+                        showNavigationDialog = true
+                    }
                 )
             },
             onDismiss = {
                 showSettings = false
+            }
+        )
+    }
+
+    // Dialog carian destinasi dan pengiraan laluan.
+    if (showNavigationDialog) {
+        NavigationDialog(
+            currentLatitude = reading.lat,
+            currentLongitude = reading.lon,
+            onRouteReady = { route ->
+                routeGeometry = route.geometry
+
+                Toast.makeText(
+                    context,
+                    "Laluan berjaya dipaparkan pada peta.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            },
+            onDismiss = {
+                showNavigationDialog = false
             }
         )
     }
@@ -491,6 +527,7 @@ private fun MapPanel(
     reading: TelemetryReading,
     gpsStatus: String,
     destination: String,
+    routeGeometry: String?,
     onOpenMaps: () -> Unit,
     onEnableGps: () -> Unit,
     gpsPermission: Boolean
@@ -514,7 +551,8 @@ private fun MapPanel(
             latitude = reading.lat,
             longitude = reading.lon,
             gpsActive = gpsStatus == "GPS AKTIF",
-            recenterSignal = recenterSignal
+            recenterSignal = recenterSignal,
+            routeGeometry = routeGeometry
         )
 
         Column(
@@ -646,6 +684,17 @@ private fun MapPanel(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+
+                if (routeGeometry != null) {
+                    Spacer(Modifier.height(5.dp))
+
+                    Text(
+                        text = "LALUAN AKTIF",
+                        color = Accent,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
 
             Spacer(Modifier.height(8.dp))
@@ -657,7 +706,7 @@ private fun MapPanel(
                     .background(Color(0xDD0A1820))
             ) {
                 Text(
-                    text = "BUKA GOOGLE MAPS",
+                    text = "CARI & NAVIGASI PERCUMA",
                     color = White,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold
@@ -853,7 +902,7 @@ private fun SettingsDialog(
 
                 SettingItem(
                     title = "Auto Split Navigation",
-                    description = "Minta Google Maps dibuka bersebelahan",
+                    description = "Susun peta dan dashboard mengikut ruang paparan",
                     checked = autoSplit,
                     onCheckedChange = onAutoSplitChange
                 )
@@ -890,7 +939,7 @@ private fun SettingsDialog(
                 )
 
                 Text(
-                    "Nisbah sasaran: 65% peta / 35% dashboard. Nisbah split sebenar ditentukan oleh Android.",
+                    "Nisbah sasaran: 65% peta / 35% dashboard. Susun atur Android Auto ditentukan oleh sistem Android.",
                     color = Muted,
                     fontSize = 10.sp
                 )
@@ -918,7 +967,7 @@ private fun SettingsDialog(
                     onClick = onOpenMaps,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("BUKA GOOGLE MAPS")
+                    Text("CARI & NAVIGASI PERCUMA")
                 }
             }
         },
@@ -978,49 +1027,19 @@ private fun hasLocationPermission(
     ) == PackageManager.PERMISSION_GRANTED
 }
 
-private fun openGoogleMaps(
+private fun openInternalNavigation(
     context: Context,
-    destination: String,
-    reading: TelemetryReading,
-    autoSplit: Boolean
+    gpsStatus: String,
+    onOpenNavigation: () -> Unit
 ) {
-    val query = if (destination.isNotBlank()) {
-        Uri.encode(destination)
+    if (gpsStatus == "GPS AKTIF") {
+        onOpenNavigation()
     } else {
-        "${reading.lat},${reading.lon}"
-    }
-
-    val navigationIntent = Intent(
-        Intent.ACTION_VIEW,
-        Uri.parse("google.navigation:q=$query&mode=d")
-    ).setPackage("com.google.android.apps.maps")
-
-    if (autoSplit) {
-        navigationIntent.addFlags(
-            Intent.FLAG_ACTIVITY_NEW_TASK or
-            Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT
-        )
-    }
-
-    try {
-        context.startActivity(navigationIntent)
-    } catch (_: Exception) {
-        try {
-            val fallback = Intent(
-                Intent.ACTION_VIEW,
-                Uri.parse(
-                    "https://www.google.com/maps/dir/?api=1&destination=$query"
-                )
-            )
-
-            context.startActivity(fallback)
-        } catch (_: Exception) {
-            Toast.makeText(
-                context,
-                "Google Maps tidak dapat dibuka.",
-                Toast.LENGTH_LONG
-            ).show()
-        }
+        Toast.makeText(
+            context,
+            "Sila tunggu GPS aktif sebelum mencari laluan.",
+            Toast.LENGTH_LONG
+        ).show()
     }
 }
 
