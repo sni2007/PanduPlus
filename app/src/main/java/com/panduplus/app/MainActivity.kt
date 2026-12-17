@@ -12,7 +12,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,11 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,7 +38,6 @@ import com.panduplus.app.data.ExternalLiveData
 import com.panduplus.app.data.LiveTelemetryManager
 import com.panduplus.app.data.TelemetryReading
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -147,6 +141,7 @@ private fun PanduPlusCockpit(
     onFullScreenChanged: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
+
     val prefs = remember(context) {
         context.getSharedPreferences(
             PREFS_NAME,
@@ -154,7 +149,6 @@ private fun PanduPlusCockpit(
         )
     }
 
-    val scope = rememberCoroutineScope()
     val repository = remember {
         ExternalDataRepository()
     }
@@ -231,7 +225,7 @@ private fun PanduPlusCockpit(
         }
     }
 
-    // GPS asal dikekalkan
+    // GPS dan telemetry
     LaunchedEffect(hasLocationPermission) {
         if (hasLocationPermission) {
             gpsStatus = "MENCARI SATELIT"
@@ -249,8 +243,7 @@ private fun PanduPlusCockpit(
         }
     }
 
-    // Data cuaca, solat dan petrol.
-    // Refresh setiap lima minit.
+    // Cuaca, waktu solat dan harga petrol
     LaunchedEffect(Unit) {
         while (true) {
             try {
@@ -502,6 +495,10 @@ private fun MapPanel(
     onEnableGps: () -> Unit,
     gpsPermission: Boolean
 ) {
+    var recenterSignal by remember {
+        mutableStateOf(0)
+    }
+
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(22.dp))
@@ -512,147 +509,96 @@ private fun MapPanel(
                 RoundedCornerShape(22.dp)
             )
     ) {
-        // Ilustrasi peta ringkas.
-        // Bukan jubin peta Google sebenar.
-        Canvas(
-            modifier = Modifier.fillMaxSize()
-        ) {
-            drawRect(
-                color = Color(0xFF18343C)
-            )
-
-            val w = size.width
-            val h = size.height
-
-            val roadColor = Color(0xFF35515A)
-            val mainRoad = Color(0xFF577078)
-
-            for (i in 1..7) {
-                val x = w * i / 8f
-
-                drawLine(
-                    roadColor,
-                    Offset(x, 0f),
-                    Offset(x + w * 0.12f, h),
-                    strokeWidth = 5f
-                )
-            }
-
-            for (i in 1..6) {
-                val y = h * i / 7f
-
-                drawLine(
-                    roadColor,
-                    Offset(0f, y),
-                    Offset(w, y - h * 0.06f),
-                    strokeWidth = 5f
-                )
-            }
-
-            val route = Path().apply {
-                moveTo(w * 0.12f, h * 0.78f)
-                lineTo(w * 0.30f, h * 0.65f)
-                lineTo(w * 0.43f, h * 0.70f)
-                lineTo(w * 0.57f, h * 0.44f)
-                lineTo(w * 0.75f, h * 0.36f)
-                lineTo(w * 0.88f, h * 0.17f)
-            }
-
-            drawPath(
-                path = route,
-                color = Accent.copy(alpha = 0.85f),
-                style = Stroke(
-                    width = 8f,
-                    cap = StrokeCap.Round
-                )
-            )
-
-            drawCircle(
-                color = Accent,
-                radius = 13f,
-                center = Offset(w * 0.57f, h * 0.44f)
-            )
-
-            drawCircle(
-                color = White,
-                radius = 5f,
-                center = Offset(w * 0.57f, h * 0.44f)
-            )
-
-            drawLine(
-                mainRoad,
-                Offset(w * 0.05f, h * 0.20f),
-                Offset(w * 0.95f, h * 0.85f),
-                strokeWidth = 2f
-            )
-        }
+        OpenStreetMapView(
+            modifier = Modifier.fillMaxSize(),
+            latitude = reading.lat,
+            longitude = reading.lon,
+            gpsActive = gpsStatus == "GPS AKTIF",
+            recenterSignal = recenterSignal
+        )
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+                .padding(12.dp),
+            verticalArrangement = Arrangement.Top
         ) {
 
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(Color(0xDD0A1820))
-                        .padding(
-                            horizontal = 12.dp,
-                            vertical = 7.dp
-                        )
-                ) {
-                    Text(
-                        "PETA & NAVIGASI",
-                        color = White,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp
-                    )
-                }
-
-                Spacer(Modifier.weight(1f))
-
-                Box(
+                Text(
+                    text = "PANDUPLUS MAP",
+                    color = White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp,
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .background(Color(0xDD0A1820))
                         .padding(
                             horizontal = 10.dp,
-                            vertical = 7.dp
+                            vertical = 8.dp
                         )
+                )
+
+                Spacer(Modifier.weight(1f))
+
+                TextButton(
+                    onClick = {
+                        recenterSignal++
+                    }
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically
+                    Text(
+                        text = "PUSAT GPS",
+                        color = Accent,
+                        fontSize = 10.sp
+                    )
+                }
+
+                if (gpsPermission) {
+                    Text(
+                        text = gpsStatus,
+                        color = if (gpsStatus == "GPS AKTIF") {
+                            Accent
+                        } else {
+                            Orange
+                        },
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0xDD0A1820))
+                            .padding(
+                                horizontal = 9.dp,
+                                vertical = 7.dp
+                            )
+                    )
+                } else {
+                    TextButton(
+                        onClick = onEnableGps
                     ) {
-                        Box(
-                            Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (gpsPermission) Accent else Orange
-                                )
-                        )
-
-                        Spacer(Modifier.width(6.dp))
-
                         Text(
-                            gpsStatus,
-                            color = White,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold
+                            text = "BENARKAN GPS",
+                            color = Orange,
+                            fontSize = 9.sp
                         )
                     }
                 }
             }
 
-            Column {
+            Spacer(Modifier.height(12.dp))
+
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 190.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xDD0A1820))
+                    .padding(12.dp)
+            ) {
                 Text(
-                    "KELAJUAN",
+                    text = "KELAJUAN",
                     color = Muted,
                     fontSize = 10.sp,
                     letterSpacing = 1.5.sp
@@ -662,72 +608,60 @@ private fun MapPanel(
                     verticalAlignment = Alignment.Bottom
                 ) {
                     Text(
-                        reading.speedKmh.toString(),
+                        text = reading.speedKmh.toString(),
                         color = Accent,
-                        fontSize = 62.sp,
+                        fontSize = 48.sp,
                         fontWeight = FontWeight.Black
                     )
 
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(6.dp))
 
                     Text(
-                        "km/j",
+                        text = "km/j",
                         color = White,
-                        fontSize = 15.sp,
-                        modifier = Modifier.padding(bottom = 12.dp)
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(bottom = 9.dp)
                     )
                 }
 
                 Text(
-                    String.format(
+                    text = String.format(
                         Locale.US,
                         "%.5f, %.5f",
                         reading.lat,
                         reading.lon
                     ),
-                    color = White.copy(alpha = 0.8f),
-                    fontSize = 10.sp
+                    color = White,
+                    fontSize = 9.sp
                 )
 
                 if (destination.isNotBlank()) {
+                    Spacer(Modifier.height(5.dp))
+
                     Text(
-                        "Destinasi: $destination",
-                        color = White,
-                        fontSize = 11.sp,
-                        maxLines = 1,
+                        text = "Destinasi: $destination",
+                        color = Accent,
+                        fontSize = 10.sp,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Button(
-                    onClick = onOpenMaps,
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Accent,
-                        contentColor = Bg
-                    ),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text(
-                        "BUKA GOOGLE MAPS",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+            Spacer(Modifier.height(8.dp))
 
-                if (!gpsPermission) {
-                    OutlinedButton(
-                        onClick = onEnableGps,
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("GPS", fontSize = 11.sp)
-                    }
-                }
+            TextButton(
+                onClick = onOpenMaps,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xDD0A1820))
+            ) {
+                Text(
+                    text = "BUKA GOOGLE MAPS",
+                    color = White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
     }
@@ -1058,9 +992,7 @@ private fun openGoogleMaps(
 
     val navigationIntent = Intent(
         Intent.ACTION_VIEW,
-        Uri.parse(
-            "google.navigation:q=$query&mode=d"
-        )
+        Uri.parse("google.navigation:q=$query&mode=d")
     ).setPackage("com.google.android.apps.maps")
 
     if (autoSplit) {
