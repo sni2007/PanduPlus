@@ -1,6 +1,10 @@
+
 package com.panduplus.app.service
 
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
+
 import androidx.car.app.CarAppService
 import androidx.car.app.CarContext
 import androidx.car.app.Screen
@@ -35,6 +39,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+
+private const val PREFS_NAME = "pandup_plus_settings"
+private const val KEY_NAV_DESTINATION = "navigation_destination"
 
 class PanduPlusService : CarAppService() {
 
@@ -229,6 +236,46 @@ class PanduPlusCarScreen(
         )
     }
 
+    private fun createNavigationRow(): Row {
+        val destination = carContext
+            .getSharedPreferences(
+                PREFS_NAME,
+                Context.MODE_PRIVATE
+            )
+            .getString(KEY_NAV_DESTINATION, "")
+            ?.trim()
+            .orEmpty()
+
+        val row = Row.Builder()
+            .setTitle("Navigasi Google Maps")
+
+        if (destination.isNotBlank()) {
+            row.addText("Destinasi: $destination")
+
+            row.setOnClickListener {
+                try {
+                    val navigationIntent = Intent(
+                        CarContext.ACTION_NAVIGATE,
+                        Uri.parse(
+                            "geo:0,0?q=${Uri.encode(destination)}"
+                        )
+                    )
+
+                    carContext.startCarApp(navigationIntent)
+
+                } catch (_: Exception) {
+                    // Host Android Auto mengawal pelancaran navigasi.
+                }
+            }
+        } else {
+            row.addText(
+                "Simpan destinasi melalui aplikasi telefon dahulu"
+            )
+        }
+
+        return row.build()
+    }
+
     override fun onGetTemplate(): Template {
 
         val gpsText = if (gpsAvailable) {
@@ -267,6 +314,8 @@ class PanduPlusCarScreen(
                     )
                     .build()
             )
+
+            .addRow(createNavigationRow())
 
             .addRow(
                 Row.Builder()
