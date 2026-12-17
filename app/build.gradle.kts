@@ -67,9 +67,9 @@ dependencies {
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.material3:material3")
 
-    // Android for Cars App Library 1.8.0
-    implementation("androidx.car.app:app:1.8.0")
-    implementation("androidx.car.app:app-projected:1.8.0")
+    // Android for Cars App Library - Stable 1.7.0
+    implementation("androidx.car.app:app:1.7.0")
+    implementation("androidx.car.app:app-projected:1.7.0")
 
     // GPS / Location
     implementation("com.google.android.gms:play-services-location:21.3.0")
