@@ -71,9 +71,6 @@ dependencies {
     implementation("androidx.car.app:app:1.4.0")
     implementation("androidx.car.app:app-projected:1.4.0")
 
-    // DataStore
-    implementation("androidx.datastore:datastore-preferences:1.1.1")
-
     // GPS / Location
     implementation("com.google.android.gms:play-services-location:21.3.0")
 
