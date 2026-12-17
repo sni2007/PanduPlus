@@ -1,11 +1,8 @@
-
 package com.panduplus.app.service
 
 import android.content.Intent
-import android.net.Uri
 import androidx.car.app.CarAppService
 import androidx.car.app.CarContext
-import androidx.car.app.HostValidator
 import androidx.car.app.Screen
 import androidx.car.app.Session
 import androidx.car.app.model.Action
@@ -14,13 +11,16 @@ import androidx.car.app.model.Pane
 import androidx.car.app.model.PaneTemplate
 import androidx.car.app.model.Row
 import androidx.car.app.model.Template
+import androidx.car.app.validation.HostValidator
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+
 import com.panduplus.app.BuildConfig
 import com.panduplus.app.data.ExternalDataRepository
 import com.panduplus.app.data.ExternalLiveData
 import com.panduplus.app.data.LiveTelemetryManager
 import com.panduplus.app.data.TelemetryReading
+
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +30,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -117,7 +118,6 @@ class PanduPlusCarScreen(
     private fun startLiveUpdates() {
         if (gpsJob?.isActive == true) return
 
-        // Bacaan GPS dikemas kini apabila lokasi baharu diterima.
         gpsJob = screenScope.launch {
             try {
                 telemetryManager.telemetryFlow().collect { newReading ->
@@ -132,15 +132,16 @@ class PanduPlusCarScreen(
 
                     invalidate()
                 }
+
             } catch (error: CancellationException) {
                 throw error
+
             } catch (error: Exception) {
                 gpsAvailable = false
                 invalidate()
             }
         }
 
-        // Jam dikemas kini setiap 15 saat.
         clockJob = screenScope.launch {
             while (true) {
                 currentTime = getCurrentTime()
@@ -149,7 +150,6 @@ class PanduPlusCarScreen(
             }
         }
 
-        // Ambil data awal jika GPS belum menghasilkan bacaan.
         if (lastFetchTime == 0L) {
             maybeRefreshExternalData(
                 latitude = reading.lat,
@@ -207,10 +207,13 @@ class PanduPlusCarScreen(
                     lat = latitude,
                     lon = longitude
                 )
+
             } catch (error: CancellationException) {
                 throw error
+
             } catch (_: Exception) {
                 // Kekalkan data terdahulu jika rangkaian gagal.
+
             } finally {
                 isRefreshing = false
                 invalidate()
