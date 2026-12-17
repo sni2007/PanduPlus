@@ -1,3 +1,4 @@
+
 package com.panduplus.app.data
 
 import android.Manifest
@@ -21,40 +22,93 @@ data class TelemetryReading(
     val lon: Double = 101.6869
 )
 
-class LiveTelemetryManager(private val context: Context) {
-    private val fusedClient = LocationServices.getFusedLocationProviderClient(context)
+class LiveTelemetryManager(context: Context) {
 
-    @SuppressLint("MissingPermission")
+    private val appContext = context.applicationContext
+
+    private val fusedClient =
+        LocationServices.getFusedLocationProviderClient(appContext)
+
     fun telemetryFlow(): Flow<TelemetryReading> = callbackFlow {
-        val hasPermission = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_FINE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
 
-        if (!hasPermission) {
+        val hasFinePermission =
+            ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+
+        val hasCoarsePermission =
+            ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+
+        if (!hasFinePermission && !hasCoarsePermission) {
             trySend(TelemetryReading())
             close()
             return@callbackFlow
         }
 
-        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1500L)
+        val priority = if (hasFinePermission) {
+            Priority.PRIORITY_HIGH_ACCURACY
+        } else {
+            Priority.PRIORITY_BALANCED_POWER_ACCURACY
+        }
+
+        val request = LocationRequest.Builder(
+            priority,
+            1500L
+        )
             .setMinUpdateIntervalMillis(1000L)
+            .setWaitForAccurateLocation(false)
             .build()
 
         val callback = object : LocationCallback() {
-            override fun onLocationResult(result: LocationResult) {
-                val loc = result.lastLocation ?: return
-                val kmh = if (loc.hasSpeed()) (loc.speed * 3.6f).roundToInt().coerceAtLeast(0) else 0
-                trySend(TelemetryReading(speedKmh = kmh, lat = loc.latitude, lon = loc.longitude))
+
+            override fun onLocationResult(
+                result: LocationResult
+            ) {
+                val location = result.lastLocation ?: return
+
+                val speed = if (location.hasSpeed()) {
+                    (location.speed * 3.6f)
+                        .roundToInt()
+                        .coerceAtLeast(0)
+                } else {
+                    0
+                }
+
+                trySend(
+                    TelemetryReading(
+                        speedKmh = speed,
+                        lat = location.latitude,
+                        lon = location.longitude
+                    )
+                )
             }
         }
 
-        fusedClient.requestLocationUpdates(request, callback, Looper.getMainLooper())
-        awaitClose { fusedClient.removeLocationUpdates(callback) }
+        try {
+            fusedClient.requestLocationUpdates(
+                request,
+                callback,
+                Looper.getMainLooper()
+            ).addOnFailureListener { error ->
+                close(error)
+            }
+        } catch (error: SecurityException) {
+            close(error)
+        }
+
+        awaitClose {
+            fusedClient.removeLocationUpdates(callback)
+        }
     }
 
     fun formattedTimeNow(): String {
-        val sdf = SimpleDateFormat("HH:mm", Locale.getDefault())
-        return sdf.format(Date())
+        return SimpleDateFormat(
+            "HH:mm",
+            Locale.getDefault()
+        ).format(Date())
     }
 }
