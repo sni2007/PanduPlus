@@ -29,11 +29,12 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
-        with:
-          packages: |
-            platform-tools
-            platforms;android-34
-            build-tools;34.0.0
+
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager "platform-tools"
+          sdkmanager "platforms;android-34"
+          sdkmanager "build-tools;34.0.0"
 
       - name: Setup Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
@@ -45,10 +46,11 @@ jobs:
           java -version
           gradle --version
           adb version
+          sdkmanager --list_installed
 
       - name: Build Debug and Release APK
         run: |
-          gradle --no-daemon clean assembleDebug assembleRelease --stacktrace
+          gradle --no-daemon clean testDebugUnitTest assembleDebug assembleRelease --stacktrace
 
       - name: Upload APK files
         uses: actions/upload-artifact@v4
