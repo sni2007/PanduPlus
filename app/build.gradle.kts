@@ -15,7 +15,8 @@ android {
         versionCode = 1
         versionName = "1.0.0"
 
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner =
+            "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
@@ -40,6 +41,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     composeOptions {
@@ -54,7 +56,6 @@ android {
 }
 
 dependencies {
-
     // Android Core
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
@@ -76,6 +77,6 @@ dependencies {
     // GPS / Location
     implementation("com.google.android.gms:play-services-location:21.3.0")
 
-    // Unit Testing - Least Squares Adjustment
+    // Unit Testing
     testImplementation("junit:junit:4.13.2")
 }
