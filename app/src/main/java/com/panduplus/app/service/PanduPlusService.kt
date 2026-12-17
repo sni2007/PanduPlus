@@ -1,194 +1,317 @@
+
 package com.panduplus.app.service
 
-import android.app.Presentation
-import android.content.Context
 import android.content.Intent
-import android.hardware.display.DisplayManager
-import android.hardware.display.VirtualDisplay
 import android.net.Uri
-import android.os.Bundle
-import android.os.SystemClock
-import android.view.Display
-import android.view.MotionEvent
-import androidx.car.app.*
+import androidx.car.app.CarAppService
+import androidx.car.app.CarContext
+import androidx.car.app.HostValidator
+import androidx.car.app.Screen
+import androidx.car.app.Session
 import androidx.car.app.model.Action
 import androidx.car.app.model.ActionStrip
+import androidx.car.app.model.Pane
+import androidx.car.app.model.PaneTemplate
+import androidx.car.app.model.Row
 import androidx.car.app.model.Template
-import androidx.car.app.navigation.NavigationManager
-import androidx.car.app.navigation.NavigationManagerCallback
-import androidx.car.app.navigation.model.NavigationTemplate
-import androidx.compose.runtime.*
-import androidx.compose.ui.platform.ComposeView
-import androidx.lifecycle.*
-import androidx.savedstate.SavedStateRegistry
-import androidx.savedstate.SavedStateRegistryController
-import androidx.savedstate.SavedStateRegistryOwner
-import androidx.savedstate.setViewTreeSavedStateRegistryOwner
-import com.panduplus.app.data.*
-import com.panduplus.app.ui.MinimalDashboardScreen
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import com.panduplus.app.BuildConfig
+import com.panduplus.app.data.ExternalDataRepository
+import com.panduplus.app.data.ExternalLiveData
+import com.panduplus.app.data.LiveTelemetryManager
+import com.panduplus.app.data.TelemetryReading
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
 
 class PanduPlusService : CarAppService() {
-    override fun createHostValidator(): HostValidator = HostValidator.ALLOW_ALL_HOSTS_VALIDATOR
-    override fun onCreateSession(): Session = PanduPlusSession()
+
+    override fun createHostValidator(): HostValidator {
+        return if (BuildConfig.DEBUG) {
+            HostValidator.ALLOW_ALL_HOSTS_VALIDATOR
+        } else {
+            HostValidator.Builder(this)
+                .addAllowedHosts(
+                    androidx.car.app.R.array.hosts_allowlist_sample
+                )
+                .build()
+        }
+    }
+
+    override fun onCreateSession(): Session {
+        return PanduPlusSession()
+    }
 }
 
 class PanduPlusSession : Session() {
-    override fun onCreateScreen(intent: Intent): Screen = PanduPlusCarScreen(carContext)
+
+    override fun onCreateScreen(intent: Intent): Screen {
+        return PanduPlusCarScreen(carContext)
+    }
 }
 
-class PanduPlusCarScreen(carContext: CarContext) : Screen(carContext) {
-    private var virtualDisplay: VirtualDisplay? = null
-    private var presentation: CarComposePresentation? = null
-    private val prefs = LayoutPreferences(carContext)
-    private val licenseMgr = LicenseManager(carContext)
-    private val telemetry = LiveTelemetryManager(carContext)
-    private val externalRepo = ExternalDataRepository()
+class PanduPlusCarScreen(
+    carContext: CarContext
+) : Screen(carContext) {
+
+    private val telemetryManager =
+        LiveTelemetryManager(carContext.applicationContext)
+
+    private val externalRepository =
+        ExternalDataRepository()
+
+    private val screenScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate
+    )
+
+    private var gpsJob: Job? = null
+    private var clockJob: Job? = null
+    private var externalDataJob: Job? = null
+
+    private var reading = TelemetryReading()
+    private var liveData = ExternalLiveData()
+    private var currentTime = getCurrentTime()
+
+    private var lastFetchLatitude = Double.NaN
+    private var lastFetchLongitude = Double.NaN
+    private var lastFetchTime = 0L
+
+    private var gpsAvailable = false
+    private var isRefreshing = false
 
     init {
-        val navManager = carContext.getCarService(NavigationManager::class.java)
-        navManager.setNavigationManagerCallback(object : NavigationManagerCallback {})
+        lifecycle.addObserver(
+            LifecycleEventObserver { _, event ->
 
-        carContext.getCarService(AppManager::class.java).setSurfaceCallback(object : SurfaceCallback {
-            override fun onSurfaceAvailable(surfaceContainer: SurfaceContainer) {
-                val surface = surfaceContainer.surface ?: return
-                val dm = carContext.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-                virtualDisplay = dm.createVirtualDisplay(
-                    "PanduPlusDisplay",
-                    surfaceContainer.width,
-                    surfaceContainer.height,
-                    surfaceContainer.dpi,
-                    surface,
-                    DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION
-                )
-
-                virtualDisplay?.display?.let { display ->
-                    presentation = CarComposePresentation(
-                        context = carContext,
-                        display = display,
-                        prefs = prefs,
-                        licenseMgr = licenseMgr,
-                        telemetry = telemetry,
-                        externalRepo = externalRepo
-                    ) { geoUri ->
-                        val mapIntent = Intent(CarContext.ACTION_NAVIGATE, Uri.parse(geoUri))
-                        runCatching { carContext.startCarApp(mapIntent) }
+                when (event) {
+                    Lifecycle.Event.ON_START -> {
+                        startLiveUpdates()
                     }
-                    presentation?.show()
+
+                    Lifecycle.Event.ON_STOP -> {
+                        stopLiveUpdates()
+                    }
+
+                    Lifecycle.Event.ON_DESTROY -> {
+                        stopLiveUpdates()
+                        screenScope.cancel()
+                    }
+
+                    else -> Unit
                 }
             }
+        )
+    }
 
-            override fun onSurfaceDestroyed(surfaceContainer: SurfaceContainer) {
-                presentation?.dismiss()
-                presentation = null
-                virtualDisplay?.release()
-                virtualDisplay = null
-            }
+    private fun startLiveUpdates() {
+        if (gpsJob?.isActive == true) return
 
-            override fun onClick(x: Float, y: Float) {
-                presentation?.dispatchTouch(x, y)
+        // Bacaan GPS dikemas kini apabila lokasi baharu diterima.
+        gpsJob = screenScope.launch {
+            try {
+                telemetryManager.telemetryFlow().collect { newReading ->
+
+                    reading = newReading
+                    gpsAvailable = true
+
+                    maybeRefreshExternalData(
+                        latitude = newReading.lat,
+                        longitude = newReading.lon
+                    )
+
+                    invalidate()
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                gpsAvailable = false
+                invalidate()
             }
-        })
+        }
+
+        // Jam dikemas kini setiap 15 saat.
+        clockJob = screenScope.launch {
+            while (true) {
+                currentTime = getCurrentTime()
+                invalidate()
+                delay(15_000L)
+            }
+        }
+
+        // Ambil data awal jika GPS belum menghasilkan bacaan.
+        if (lastFetchTime == 0L) {
+            maybeRefreshExternalData(
+                latitude = reading.lat,
+                longitude = reading.lon,
+                force = true
+            )
+        }
+    }
+
+    private fun stopLiveUpdates() {
+        gpsJob?.cancel()
+        gpsJob = null
+
+        clockJob?.cancel()
+        clockJob = null
+
+        externalDataJob?.cancel()
+        externalDataJob = null
+    }
+
+    private fun maybeRefreshExternalData(
+        latitude: Double,
+        longitude: Double,
+        force: Boolean = false
+    ) {
+        val now = System.currentTimeMillis()
+
+        val locationChanged =
+            lastFetchLatitude.isNaN() ||
+            lastFetchLongitude.isNaN() ||
+            abs(latitude - lastFetchLatitude) >= 0.02 ||
+            abs(longitude - lastFetchLongitude) >= 0.02
+
+        val fiveMinutesPassed =
+            now - lastFetchTime >= 5 * 60 * 1000L
+
+        if (!force && !locationChanged && !fiveMinutesPassed) {
+            return
+        }
+
+        if (externalDataJob?.isActive == true) {
+            return
+        }
+
+        lastFetchLatitude = latitude
+        lastFetchLongitude = longitude
+        lastFetchTime = now
+
+        externalDataJob = screenScope.launch {
+            isRefreshing = true
+            invalidate()
+
+            try {
+                liveData = externalRepository.fetchAllLiveData(
+                    lat = latitude,
+                    lon = longitude
+                )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // Kekalkan data terdahulu jika rangkaian gagal.
+            } finally {
+                isRefreshing = false
+                invalidate()
+            }
+        }
+    }
+
+    private fun refreshExternalData() {
+        maybeRefreshExternalData(
+            latitude = reading.lat,
+            longitude = reading.lon,
+            force = true
+        )
     }
 
     override fun onGetTemplate(): Template {
-        return NavigationTemplate.Builder()
-            .setMapActionStrip(
-                ActionStrip.Builder()
-                    .addAction(Action.Builder().setTitle("PanduPlus").build())
+
+        val gpsText = if (gpsAvailable) {
+            "GPS aktif"
+        } else {
+            "Menunggu GPS / kebenaran lokasi"
+        }
+
+        val pane = Pane.Builder()
+
+            .addRow(
+                Row.Builder()
+                    .setTitle("Kelajuan")
+                    .addText("${reading.speedKmh} km/j")
                     .build()
             )
+
+            .addRow(
+                Row.Builder()
+                    .setTitle("Masa")
+                    .addText(currentTime)
+                    .build()
+            )
+
+            .addRow(
+                Row.Builder()
+                    .setTitle("Lokasi")
+                    .addText(gpsText)
+                    .addText(
+                        String.format(
+                            Locale.US,
+                            "%.5f, %.5f",
+                            reading.lat,
+                            reading.lon
+                        )
+                    )
+                    .build()
+            )
+
+            .addRow(
+                Row.Builder()
+                    .setTitle("Cuaca")
+                    .addText(liveData.weatherTempText)
+                    .build()
+            )
+
+            .addRow(
+                Row.Builder()
+                    .setTitle("Waktu solat seterusnya")
+                    .addText(liveData.nextPrayerText)
+                    .build()
+            )
+
+            .addRow(
+                Row.Builder()
+                    .setTitle("Harga bahan api")
+                    .addText(liveData.fuelSummaryText)
+                    .addText(liveData.fuelSubText)
+                    .build()
+            )
+
+            .build()
+
+        val refreshAction = Action.Builder()
+            .setTitle(
+                if (isRefreshing) "Memuatkan..." else "Segar"
+            )
+            .setOnClickListener {
+                refreshExternalData()
+            }
+            .build()
+
+        val actionStrip = ActionStrip.Builder()
+            .addAction(refreshAction)
+            .build()
+
+        return PaneTemplate.Builder(pane)
+            .setHeaderAction(Action.APP_ICON)
+            .setActionStrip(actionStrip)
             .build()
     }
-}
 
-private class CarComposePresentation(
-    context: Context,
-    display: Display,
-    private val prefs: LayoutPreferences,
-    private val licenseMgr: LicenseManager,
-    private val telemetry: LiveTelemetryManager,
-    private val externalRepo: ExternalDataRepository,
-    private val onNavigate: (String) -> Unit
-) : Presentation(context, display), LifecycleOwner, SavedStateRegistryOwner {
-
-    private val lifecycleRegistry = LifecycleRegistry(this)
-    private val savedStateRegistryController = SavedStateRegistryController.create(this)
-    private var rootComposeView: ComposeView? = null
-
-    override val lifecycle: Lifecycle get() = lifecycleRegistry
-    override val savedStateRegistry: SavedStateRegistry get() = savedStateRegistryController.savedStateRegistry
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        savedStateRegistryController.performRestore(savedInstanceState)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
-
-        rootComposeView = ComposeView(context).apply {
-            setViewTreeLifecycleOwner(this@CarComposePresentation)
-            setViewTreeSavedStateRegistryOwner(this@CarComposePresentation)
-            setContent {
-                val settings by prefs.settingsFlow.collectAsState(initial = UserSettings())
-                val license by licenseMgr.licenseFlow.collectAsState(initial = LicenseInfo())
-                val reading by telemetry.telemetryFlow().collectAsState(initial = TelemetryReading())
-                var liveData by remember { mutableStateOf(ExternalLiveData()) }
-                var timeNow by remember { mutableStateOf(telemetry.formattedTimeNow()) }
-                val scope = rememberCoroutineScope()
-
-                LaunchedEffect(Unit) {
-                    liveData = externalRepo.fetchAllLiveData(reading.lat, reading.lon)
-                    while (true) {
-                        timeNow = telemetry.formattedTimeNow()
-                        delay(15_000L)
-                    }
-                }
-
-                val isPro = license.tier == UserTier.PRO
-                val uiState = DashboardState(
-                    speedKmh = reading.speedKmh,
-                    isMoving = reading.speedKmh > 5,
-                    currentTime = timeNow,
-                    nextPrayer = liveData.nextPrayerText,
-                    weatherTemp = liveData.weatherTempText,
-                    fuelMainText = liveData.fuelSummaryText,
-                    fuelSubText = liveData.fuelSubText,
-                    passengerMode = settings.passengerMode && isPro,
-                    isProUser = isPro,
-                    activeSideWidget = settings.sideWidget
-                )
-
-                MinimalDashboardScreen(
-                    state = uiState,
-                    onNavigateQuery = onNavigate,
-                    onCycleSideWidget = {
-                        val next = when (settings.sideWidget) {
-                            SideWidgetType.SPEED_WEATHER -> SideWidgetType.FUEL_PRICE
-                            SideWidgetType.FUEL_PRICE -> SideWidgetType.EV_CHARGER
-                            SideWidgetType.EV_CHARGER -> SideWidgetType.SPEED_WEATHER
-                        }
-                        scope.launch { prefs.setSideWidget(next) }
-                    }
-                )
-            }
-        }
-        setContentView(rootComposeView!!)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
-    }
-
-    fun dispatchTouch(x: Float, y: Float) {
-        val now = SystemClock.uptimeMillis()
-        val downEvent = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
-        val upEvent = MotionEvent.obtain(now, now + 50, MotionEvent.ACTION_UP, x, y, 0)
-        rootComposeView?.dispatchTouchEvent(downEvent)
-        rootComposeView?.dispatchTouchEvent(upEvent)
-        downEvent.recycle()
-        upEvent.recycle()
-    }
-
-    override fun dismiss() {
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
-        super.dismiss()
+    private fun getCurrentTime(): String {
+        return SimpleDateFormat(
+            "HH:mm",
+            Locale.getDefault()
+        ).format(Date())
     }
 }
