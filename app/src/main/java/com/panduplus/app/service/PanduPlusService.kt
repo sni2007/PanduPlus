@@ -1,8 +1,10 @@
 
 package com.panduplus.app.service
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 
 import androidx.car.app.CarAppService
@@ -16,6 +18,7 @@ import androidx.car.app.model.PaneTemplate
 import androidx.car.app.model.Row
 import androidx.car.app.model.Template
 import androidx.car.app.validation.HostValidator
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 
@@ -89,6 +92,7 @@ class PanduPlusCarScreen(
 
     private var reading = TelemetryReading()
     private var liveData = ExternalLiveData()
+
     private var currentTime = getCurrentTime()
 
     private var lastFetchLatitude = Double.NaN
@@ -101,7 +105,6 @@ class PanduPlusCarScreen(
     init {
         lifecycle.addObserver(
             LifecycleEventObserver { _, event ->
-
                 when (event) {
                     Lifecycle.Event.ON_START -> {
                         startLiveUpdates()
@@ -122,20 +125,42 @@ class PanduPlusCarScreen(
         )
     }
 
+    private fun hasLocationPermission(): Boolean {
+        val finePermission =
+            ContextCompat.checkSelfPermission(
+                carContext,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+
+        val coarsePermission =
+            ContextCompat.checkSelfPermission(
+                carContext,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+
+        return finePermission || coarsePermission
+    }
+
     private fun startLiveUpdates() {
         if (gpsJob?.isActive == true) return
+
+        gpsAvailable = false
 
         gpsJob = screenScope.launch {
             try {
                 telemetryManager.telemetryFlow().collect { newReading ->
 
                     reading = newReading
-                    gpsAvailable = true
 
-                    maybeRefreshExternalData(
-                        latitude = newReading.lat,
-                        longitude = newReading.lon
-                    )
+                    gpsAvailable =
+                        hasLocationPermission()
+
+                    if (gpsAvailable) {
+                        maybeRefreshExternalData(
+                            latitude = newReading.lat,
+                            longitude = newReading.lon
+                        )
+                    }
 
                     invalidate()
                 }
@@ -143,7 +168,11 @@ class PanduPlusCarScreen(
             } catch (error: CancellationException) {
                 throw error
 
-            } catch (error: Exception) {
+            } catch (_: SecurityException) {
+                gpsAvailable = false
+                invalidate()
+
+            } catch (_: Exception) {
                 gpsAvailable = false
                 invalidate()
             }
@@ -156,14 +185,6 @@ class PanduPlusCarScreen(
                 delay(15_000L)
             }
         }
-
-        if (lastFetchTime == 0L) {
-            maybeRefreshExternalData(
-                latitude = reading.lat,
-                longitude = reading.lon,
-                force = true
-            )
-        }
     }
 
     private fun stopLiveUpdates() {
@@ -175,6 +196,8 @@ class PanduPlusCarScreen(
 
         externalDataJob?.cancel()
         externalDataJob = null
+
+        isRefreshing = false
     }
 
     private fun maybeRefreshExternalData(
@@ -182,6 +205,8 @@ class PanduPlusCarScreen(
         longitude: Double,
         force: Boolean = false
     ) {
+        if (!gpsAvailable) return
+
         val now = System.currentTimeMillis()
 
         val locationChanged =
@@ -219,7 +244,7 @@ class PanduPlusCarScreen(
                 throw error
 
             } catch (_: Exception) {
-                // Kekalkan data terdahulu jika rangkaian gagal.
+                // Kekalkan data terakhir jika rangkaian gagal.
 
             } finally {
                 isRefreshing = false
@@ -229,6 +254,8 @@ class PanduPlusCarScreen(
     }
 
     private fun refreshExternalData() {
+        if (!gpsAvailable) return
+
         maybeRefreshExternalData(
             latitude = reading.lat,
             longitude = reading.lon,
@@ -236,7 +263,7 @@ class PanduPlusCarScreen(
         )
     }
 
-    private fun createNavigationRow(): Row {
+    private fun launchGoogleMaps() {
         val destination = carContext
             .getSharedPreferences(
                 PREFS_NAME,
@@ -246,112 +273,101 @@ class PanduPlusCarScreen(
             ?.trim()
             .orEmpty()
 
-        val row = Row.Builder()
-            .setTitle("Navigasi Google Maps")
-
-        if (destination.isNotBlank()) {
-            row.addText("Destinasi: $destination")
-
-            row.setOnClickListener {
-                try {
-                    val navigationIntent = Intent(
-                        CarContext.ACTION_NAVIGATE,
-                        Uri.parse(
-                            "geo:0,0?q=${Uri.encode(destination)}"
-                        )
-                    )
-
-                    carContext.startCarApp(navigationIntent)
-
-                } catch (_: Exception) {
-                    // Host Android Auto mengawal pelancaran navigasi.
-                }
-            }
-        } else {
-            row.addText(
-                "Simpan destinasi melalui aplikasi telefon dahulu"
+        val navigationUri = if (destination.isNotBlank()) {
+            Uri.parse(
+                "geo:0,0?q=${Uri.encode(destination)}"
             )
+        } else {
+            Uri.parse("geo:0,0")
         }
 
-        return row.build()
+        try {
+            val navigationIntent = Intent(
+                CarContext.ACTION_NAVIGATE,
+                navigationUri
+            )
+
+            carContext.startCarApp(navigationIntent)
+
+        } catch (_: Exception) {
+            // Pelancaran navigasi dikawal oleh host Android Auto.
+        }
     }
 
-    override fun onGetTemplate(): Template {
-
-        val gpsText = if (gpsAvailable) {
-            "GPS aktif"
-        } else {
-            "Menunggu GPS / kebenaran lokasi"
-        }
-
-        val pane = Pane.Builder()
-
-            .addRow(
-                Row.Builder()
-                    .setTitle("Kelajuan")
-                    .addText("${reading.speedKmh} km/j")
-                    .build()
-            )
-
-            .addRow(
-                Row.Builder()
-                    .setTitle("Masa")
-                    .addText(currentTime)
-                    .build()
-            )
-
-            .addRow(
-                Row.Builder()
-                    .setTitle("Lokasi")
-                    .addText(gpsText)
-                    .addText(
-                        String.format(
-                            Locale.US,
-                            "%.5f, %.5f",
-                            reading.lat,
-                            reading.lon
-                        )
-                    )
-                    .build()
-            )
-
-            .addRow(createNavigationRow())
-
-            .addRow(
-                Row.Builder()
-                    .setTitle("Cuaca")
-                    .addText(liveData.weatherTempText)
-                    .build()
-            )
-
-            .addRow(
-                Row.Builder()
-                    .setTitle("Waktu solat seterusnya")
-                    .addText(liveData.nextPrayerText)
-                    .build()
-            )
-
-            .addRow(
-                Row.Builder()
-                    .setTitle("Harga bahan api")
-                    .addText(liveData.fuelSummaryText)
-                    .addText(liveData.fuelSubText)
-                    .build()
-            )
-
+    private fun createNavigationAction(): Action {
+        return Action.Builder()
+            .setTitle("Google Maps")
+            .setOnClickListener {
+                launchGoogleMaps()
+            }
             .build()
+    }
 
-        val refreshAction = Action.Builder()
+    private fun createRefreshAction(): Action {
+        return Action.Builder()
             .setTitle(
-                if (isRefreshing) "Memuatkan..." else "Segar"
+                if (isRefreshing) {
+                    "Memuatkan..."
+                } else {
+                    "Segar"
+                }
             )
             .setOnClickListener {
                 refreshExternalData()
             }
             .build()
+    }
+
+    override fun onGetTemplate(): Template {
+
+        val speedText = if (gpsAvailable) {
+            "Kelajuan: ${reading.speedKmh} km/j"
+        } else {
+            "Kelajuan: -- km/j"
+        }
+
+        val locationText = if (gpsAvailable) {
+            String.format(
+                Locale.US,
+                "GPS %.5f, %.5f",
+                reading.lat,
+                reading.lon
+            )
+        } else {
+            "GPS belum tersedia / kebenaran lokasi diperlukan"
+        }
+
+        val weatherText =
+            "Cuaca: ${liveData.weatherTempText}"
+
+        val informationText =
+            "Solat: ${liveData.nextPrayerText} | " +
+            liveData.fuelSummaryText
+
+        val pane = Pane.Builder()
+
+            .addAction(createNavigationAction())
+
+            .addRow(
+                Row.Builder()
+                    .setTitle(speedText)
+                    .addText(
+                        "$currentTime | $locationText"
+                    )
+                    .build()
+            )
+
+            .addRow(
+                Row.Builder()
+                    .setTitle(weatherText)
+                    .addText(informationText)
+                    .build()
+            )
+
+            .build()
 
         val actionStrip = ActionStrip.Builder()
-            .addAction(refreshAction)
+            .addAction(createRefreshAction())
             .build()
 
         return PaneTemplate.Builder(pane)
