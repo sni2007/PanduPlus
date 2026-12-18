@@ -5,7 +5,9 @@ import android.content.Context
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -80,6 +82,10 @@ fun PrayerTimesPanel(
         mutableStateOf("")
     }
 
+    var retryKey by remember {
+        mutableStateOf(0)
+    }
+
     var now by remember {
         mutableLongStateOf(System.currentTimeMillis() / 1000L)
     }
@@ -91,7 +97,7 @@ fun PrayerTimesPanel(
         }
     }
 
-    LaunchedEffect(latitude, longitude) {
+    LaunchedEffect(latitude, longitude, retryKey) {
         loading = true
         error = ""
 
@@ -106,17 +112,22 @@ fun PrayerTimesPanel(
                 error = "Jadual waktu solat tidak tersedia."
             }
         } catch (e: Exception) {
+            schedule = null
             error = "Tidak dapat memuatkan waktu solat. Semak internet dan lokasi GPS."
         }
 
         loading = false
     }
 
-    val today = remember(now) {
+    val todayCalendar = remember(now) {
         Calendar.getInstance(
             TimeZone.getTimeZone("Asia/Kuala_Lumpur")
-        ).get(Calendar.DAY_OF_MONTH)
+        ).apply {
+            timeInMillis = now * 1000L
+        }
     }
+
+    val today = todayCalendar.get(Calendar.DAY_OF_MONTH)
 
     val todaySchedule = schedule?.days?.firstOrNull {
         it.day == today
@@ -134,7 +145,9 @@ fun PrayerTimesPanel(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier.weight(1f)
+                ) {
                     Text(
                         "WAKTU SOLAT",
                         color = SolatAccent,
@@ -158,7 +171,8 @@ fun PrayerTimesPanel(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 560.dp),
+                    .heightIn(max = 560.dp)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 when {
@@ -203,17 +217,54 @@ fun PrayerTimesPanel(
                             fontWeight = FontWeight.Bold
                         )
 
-                        PrayerTimeRow("Subuh", todaySchedule.fajr, nextPrayer, now)
-                        PrayerTimeRow("Syuruk", todaySchedule.syuruk, null, now)
-                        PrayerTimeRow("Zohor", todaySchedule.dhuhr, nextPrayer, now)
-                        PrayerTimeRow("Asar", todaySchedule.asr, nextPrayer, now)
-                        PrayerTimeRow("Maghrib", todaySchedule.maghrib, nextPrayer, now)
-                        PrayerTimeRow("Isyak", todaySchedule.isha, nextPrayer, now)
+                        PrayerTimeRow(
+                            "Subuh",
+                            todaySchedule.fajr,
+                            nextPrayer,
+                            now
+                        )
+
+                        PrayerTimeRow(
+                            "Syuruk",
+                            todaySchedule.syuruk,
+                            null,
+                            now
+                        )
+
+                        PrayerTimeRow(
+                            "Zohor",
+                            todaySchedule.dhuhr,
+                            nextPrayer,
+                            now
+                        )
+
+                        PrayerTimeRow(
+                            "Asar",
+                            todaySchedule.asr,
+                            nextPrayer,
+                            now
+                        )
+
+                        PrayerTimeRow(
+                            "Maghrib",
+                            todaySchedule.maghrib,
+                            nextPrayer,
+                            now
+                        )
+
+                        PrayerTimeRow(
+                            "Isyak",
+                            todaySchedule.isha,
+                            nextPrayer,
+                            now
+                        )
                     }
 
                     else -> {
                         Text(
-                            error.ifBlank { "Data waktu solat belum tersedia." },
+                            error.ifBlank {
+                                "Data waktu solat belum tersedia."
+                            },
                             color = SolatOrange,
                             fontSize = 12.sp
                         )
@@ -221,7 +272,7 @@ fun PrayerTimesPanel(
                         Button(
                             onClick = {
                                 loading = true
-                                error = ""
+                                retryKey++
                             },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = SolatAccent,
@@ -302,8 +353,10 @@ private fun SunPositionGraphic(
     now: Long
 ) {
     val progress = if (sunset > sunrise) {
-        ((now - sunrise).toFloat() /
-            (sunset - sunrise).toFloat()).coerceIn(0f, 1f)
+        (
+            (now - sunrise).toFloat() /
+                (sunset - sunrise).toFloat()
+            ).coerceIn(0f, 1f)
     } else {
         0f
     }
@@ -340,8 +393,12 @@ private fun SunPositionGraphic(
 
             val arc = Path().apply {
                 moveTo(left, base)
-                quadraticTo(
-                    size.width / 2f,
+
+                // Gunakan cubicTo untuk melukis lengkung matahari.
+                cubicTo(
+                    left,
+                    top - 20f,
+                    right,
                     top - 20f,
                     right,
                     base
@@ -362,8 +419,11 @@ private fun SunPositionGraphic(
             )
 
             val sunX = left + (right - left) * progress
+
             val sunY = base -
-                (base - top) * sin(Math.PI.toFloat() * progress)
+                (base - top) * sin(
+                    Math.PI.toFloat() * progress
+                )
 
             drawCircle(
                 color = SolatOrange,
@@ -397,11 +457,22 @@ private fun SunPositionGraphic(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column {
-                Text("TERBIT", color = SolatMuted, fontSize = 9.sp)
-                Text(formatPrayerTime(sunrise), color = SolatWhite, fontSize = 12.sp)
+                Text(
+                    "TERBIT",
+                    color = SolatMuted,
+                    fontSize = 9.sp
+                )
+
+                Text(
+                    formatPrayerTime(sunrise),
+                    color = SolatWhite,
+                    fontSize = 12.sp
+                )
             }
 
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
                 Text(
                     if (isDaylight) "SIANG" else "MALAM",
                     color = SolatAccent,
@@ -420,9 +491,20 @@ private fun SunPositionGraphic(
                 )
             }
 
-            Column(horizontalAlignment = Alignment.End) {
-                Text("TERBENAM", color = SolatMuted, fontSize = 9.sp)
-                Text(formatPrayerTime(sunset), color = SolatWhite, fontSize = 12.sp)
+            Column(
+                horizontalAlignment = Alignment.End
+            ) {
+                Text(
+                    "TERBENAM",
+                    color = SolatMuted,
+                    fontSize = 9.sp
+                )
+
+                Text(
+                    formatPrayerTime(sunset),
+                    color = SolatWhite,
+                    fontSize = 12.sp
+                )
             }
         }
     }
@@ -442,18 +524,28 @@ private fun PrayerTimeRow(
         modifier = Modifier
             .fillMaxWidth()
             .background(
-                if (isNext) SolatAccent.copy(alpha = 0.12f)
-                else SolatPanel,
+                if (isNext) {
+                    SolatAccent.copy(alpha = 0.12f)
+                } else {
+                    SolatPanel
+                },
                 RoundedCornerShape(9.dp)
             )
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+            .padding(
+                horizontal = 12.dp,
+                vertical = 9.dp
+            ),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             name,
             color = if (isNext) SolatAccent else SolatWhite,
             fontSize = 12.sp,
-            fontWeight = if (isNext) FontWeight.Bold else FontWeight.Normal,
+            fontWeight = if (isNext) {
+                FontWeight.Bold
+            } else {
+                FontWeight.Normal
+            },
             modifier = Modifier.weight(1f)
         )
 
@@ -470,9 +562,13 @@ private fun PrayerTimeRow(
 
         Text(
             formatPrayerTime(epoch),
-            color = if (isNext) SolatAccent
-            else if (isPassed) SolatMuted
-            else SolatWhite,
+            color = if (isNext) {
+                SolatAccent
+            } else if (isPassed) {
+                SolatMuted
+            } else {
+                SolatWhite
+            },
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold
         )
@@ -494,7 +590,9 @@ private fun findNextPrayer(
     candidates.add(NextPrayer("Maghrib", today.maghrib))
     candidates.add(NextPrayer("Isyak", today.isha))
 
-    val tomorrowDay = if (today.day == month.days.maxOfOrNull { it.day }) {
+    val tomorrowDay = if (
+        today.day == month.days.maxOfOrNull { it.day }
+    ) {
         1
     } else {
         today.day + 1
@@ -505,7 +603,9 @@ private fun findNextPrayer(
     }
 
     if (tomorrow != null) {
-        candidates.add(NextPrayer("Subuh", tomorrow.fajr))
+        candidates.add(
+            NextPrayer("Subuh", tomorrow.fajr)
+        )
     }
 
     return candidates
@@ -518,6 +618,7 @@ private suspend fun fetchPrayerMonth(
     latitude: Double,
     longitude: Double
 ): PrayerMonth = withContext(Dispatchers.IO) {
+
     require(latitude in -90.0..90.0)
     require(longitude in -180.0..180.0)
 
@@ -528,7 +629,15 @@ private suspend fun fetchPrayerMonth(
     val year = calendar.get(Calendar.YEAR)
     val month = calendar.get(Calendar.MONTH) + 1
 
-    val cacheKey = "prayer_${year}_${month}"
+    // Cache diasingkan mengikut lokasi.
+    val locationKey = String.format(
+        Locale.US,
+        "%.2f_%.2f",
+        latitude,
+        longitude
+    ).replace('.', '_')
+
+    val cacheKey = "prayer_${locationKey}_${year}_${month}"
 
     val prefs = context.getSharedPreferences(
         SOLAT_PREFS,
@@ -536,37 +645,50 @@ private suspend fun fetchPrayerMonth(
     )
 
     val cachedJson = prefs.getString(cacheKey, null)
-    val cachedAt = prefs.getLong("${cacheKey}_time", 0L)
+    val cachedAt = prefs.getLong(
+        "${cacheKey}_time",
+        0L
+    )
 
     val rawJson = if (
         cachedJson != null &&
-        System.currentTimeMillis() - cachedAt < 24L * 60L * 60L * 1000L
+        System.currentTimeMillis() - cachedAt <
+        24L * 60L * 60L * 1000L
     ) {
         cachedJson
     } else {
         val url =
             "https://api.waktusolat.app/v2/solat/gps/" +
-            "$latitude/$longitude?year=$year&month=$month"
+                "$latitude/$longitude?year=$year&month=$month"
 
-        val connection = URL(url).openConnection() as HttpURLConnection
+        val connection =
+            URL(url).openConnection() as HttpURLConnection
 
         connection.connectTimeout = 12000
         connection.readTimeout = 12000
-        connection.setRequestProperty("Accept", "application/json")
+        connection.requestMethod = "GET"
+        connection.setRequestProperty(
+            "Accept",
+            "application/json"
+        )
 
         try {
             val status = connection.responseCode
+
             check(status in 200..299) {
                 "Waktu Solat API HTTP $status"
             }
 
-            val response = connection.inputStream.bufferedReader().use {
-                it.readText()
-            }
+            val response = connection.inputStream
+                .bufferedReader()
+                .use { it.readText() }
 
             prefs.edit()
                 .putString(cacheKey, response)
-                .putLong("${cacheKey}_time", System.currentTimeMillis())
+                .putLong(
+                    "${cacheKey}_time",
+                    System.currentTimeMillis()
+                )
                 .apply()
 
             response
@@ -576,7 +698,9 @@ private suspend fun fetchPrayerMonth(
     }
 
     val root = JSONObject(rawJson)
+
     val zone = root.optString("zone", "--")
+
     val prayers = root.optJSONArray("prayers")
         ?: error("Data jadual solat tidak sah")
 
@@ -620,5 +744,7 @@ private fun formatPrayerTime(epoch: Long): String {
         "Asia/Kuala_Lumpur"
     )
 
-    return formatter.format(Date(epoch * 1000L))
+    return formatter.format(
+        Date(epoch * 1000L)
+    )
 }
