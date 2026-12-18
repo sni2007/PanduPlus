@@ -1,9 +1,19 @@
 
 package com.panduplus.app
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -24,6 +34,11 @@ import org.maplibre.android.maps.MapView
 private const val OPEN_FREE_MAP_STYLE =
     "https://tiles.openfreemap.org/styles/liberty"
 
+private val MapAccent = Color(0xFF00D1B2)
+private val MapBackground = Color(0xFF09121B)
+private val MapText = Color(0xFFF4F8FA)
+private val MapMuted = Color(0xFF91A5B3)
+
 @Composable
 fun OpenStreetMapView(
     modifier: Modifier = Modifier,
@@ -35,6 +50,11 @@ fun OpenStreetMapView(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    val validLocation =
+        latitude in -90.0..90.0 &&
+        longitude in -180.0..180.0 &&
+        !(latitude == 0.0 && longitude == 0.0)
 
     val mapView = remember(context) {
         MapLibre.getInstance(context.applicationContext)
@@ -60,6 +80,10 @@ fun OpenStreetMapView(
         mutableStateOf(false)
     }
 
+    var mapError by remember(mapView) {
+        mutableStateOf("")
+    }
+
     var initialCameraSet by remember(mapView) {
         mutableStateOf(false)
     }
@@ -68,54 +92,76 @@ fun OpenStreetMapView(
         mutableStateOf(false)
     }
 
-    // Urus lifecycle MapView.
+    // =====================================================
+    // MAPVIEW LIFECYCLE
+    // Pastikan MapView menerima keadaan lifecycle semasa.
+    // =====================================================
+
     DisposableEffect(mapView, lifecycleOwner) {
+
         var started = false
         var resumed = false
         var destroyed = false
 
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_START -> {
-                    if (!started && !destroyed) {
-                        mapView.onStart()
-                        started = true
-                    }
-                }
+        fun syncLifecycle(state: Lifecycle.State) {
 
-                Lifecycle.Event.ON_RESUME -> {
-                    if (!resumed && !destroyed) {
-                        mapView.onResume()
-                        resumed = true
-                    }
-                }
+            if (destroyed) return
 
-                Lifecycle.Event.ON_PAUSE -> {
-                    if (resumed && !destroyed) {
+            val shouldStart =
+                state.isAtLeast(Lifecycle.State.STARTED)
+
+            val shouldResume =
+                state.isAtLeast(Lifecycle.State.RESUMED)
+
+            if (shouldStart && !started) {
+                mapView.onStart()
+                started = true
+            }
+
+            if (shouldResume && !resumed) {
+                mapView.onResume()
+                resumed = true
+            }
+
+            if (!shouldResume && resumed) {
+                mapView.onPause()
+                resumed = false
+            }
+
+            if (!shouldStart && started) {
+                mapView.onStop()
+                started = false
+            }
+        }
+
+        val observer = LifecycleEventObserver { _, _ ->
+            val state = lifecycleOwner.lifecycle.currentState
+
+            if (state == Lifecycle.State.DESTROYED) {
+                if (!destroyed) {
+                    if (resumed) {
                         mapView.onPause()
                         resumed = false
                     }
-                }
 
-                Lifecycle.Event.ON_STOP -> {
-                    if (started && !destroyed) {
+                    if (started) {
                         mapView.onStop()
                         started = false
                     }
-                }
 
-                Lifecycle.Event.ON_DESTROY -> {
-                    if (!destroyed) {
-                        mapView.onDestroy()
-                        destroyed = true
-                    }
+                    mapView.onDestroy()
+                    destroyed = true
                 }
-
-                else -> Unit
+            } else {
+                syncLifecycle(state)
             }
         }
 
         lifecycleOwner.lifecycle.addObserver(observer)
+
+        // Penting: observer mungkin ditambah ketika Activity
+        // sudah STARTED atau RESUMED. Aktifkan MapView terus.
+        syncLifecycle(lifecycleOwner.lifecycle.currentState)
 
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
@@ -123,10 +169,12 @@ fun OpenStreetMapView(
             if (!destroyed) {
                 if (resumed) {
                     mapView.onPause()
+                    resumed = false
                 }
 
                 if (started) {
                     mapView.onStop()
+                    started = false
                 }
 
                 mapView.onDestroy()
@@ -135,18 +183,53 @@ fun OpenStreetMapView(
         }
     }
 
-    // Muatkan peta.
-    LaunchedEffect(mapView) {
-        mapView.getMapAsync { map ->
-            mapInstance = map
+    // =====================================================
+    // LOAD MAP
+    // =====================================================
 
-            map.setStyle(OPEN_FREE_MAP_STYLE) {
-                styleReady = true
+    LaunchedEffect(mapView) {
+
+        mapError = ""
+        styleReady = false
+
+        try {
+            mapView.getMapAsync { map ->
+
+                mapInstance = map
+
+                // Tetapan kawalan peta.
+                map.uiSettings.apply {
+                    isCompassEnabled = true
+                    isRotateGesturesEnabled = true
+                    isZoomGesturesEnabled = true
+                    isScrollGesturesEnabled = true
+                    isTiltGesturesEnabled = false
+                    isDoubleTapGesturesEnabled = true
+                }
+
+                // Gaya peta OpenFreeMap.
+                try {
+                    map.setStyle(OPEN_FREE_MAP_STYLE) {
+
+                        styleReady = true
+                        mapError = ""
+
+                    }
+                } catch (error: Exception) {
+                    mapError =
+                        error.message ?: "Gagal memuatkan gaya peta."
+                }
             }
+        } catch (error: Exception) {
+            mapError =
+                error.message ?: "Peta tidak dapat dimulakan."
         }
     }
 
-    // Penanda lokasi GPS.
+    // =====================================================
+    // GPS MARKER
+    // =====================================================
+
     LaunchedEffect(
         mapInstance,
         styleReady,
@@ -154,64 +237,86 @@ fun OpenStreetMapView(
         longitude,
         gpsActive
     ) {
+
         val map = mapInstance ?: return@LaunchedEffect
 
-        if (!styleReady) return@LaunchedEffect
-
-        if (
-            latitude !in -90.0..90.0 ||
-            longitude !in -180.0..180.0
-        ) {
+        if (!styleReady || !validLocation) {
             return@LaunchedEffect
         }
 
-        val position = LatLng(latitude, longitude)
+        val position = LatLng(
+            latitude,
+            longitude
+        )
 
-        if (userMarker == null) {
-            userMarker = map.addMarker(
-                MarkerOptions()
-                    .position(position)
-                    .title("Lokasi semasa")
-            )
-        } else {
-            userMarker?.position = position
-        }
+        try {
 
-        if (!initialCameraSet) {
-            map.cameraPosition =
-                CameraPosition.Builder()
-                    .target(position)
-                    .zoom(14.0)
-                    .build()
+            if (userMarker == null) {
 
-            initialCameraSet = true
-        }
+                userMarker = map.addMarker(
+                    MarkerOptions()
+                        .position(position)
+                        .title("Lokasi semasa")
+                        .snippet("PanduPlus GPS")
+                )
 
-        if (gpsActive && !autoCentered) {
-            map.animateCamera(
-                CameraUpdateFactory.newLatLngZoom(
-                    position,
-                    15.0
-                ),
-                500
-            )
+            } else {
 
-            autoCentered = true
+                userMarker?.position = position
+            }
+
+            // Tetapkan kamera pertama kali.
+            if (!initialCameraSet) {
+
+                map.cameraPosition =
+                    CameraPosition.Builder()
+                        .target(position)
+                        .zoom(15.0)
+                        .build()
+
+                initialCameraSet = true
+            }
+
+            // Pusatkan kamera apabila GPS mula aktif.
+            if (gpsActive && !autoCentered) {
+
+                map.animateCamera(
+                    CameraUpdateFactory.newLatLngZoom(
+                        position,
+                        16.0
+                    ),
+                    700
+                )
+
+                autoCentered = true
+            }
+
+        } catch (error: Exception) {
+            mapError =
+                error.message ?: "Gagal memaparkan lokasi GPS."
         }
     }
 
-    // Paparkan laluan daripada OSRM.
+    // =====================================================
+    // PAPARAN LALUAN
+    // =====================================================
+
     LaunchedEffect(
         mapInstance,
         styleReady,
         routeGeometry
     ) {
+
         val map = mapInstance ?: return@LaunchedEffect
 
         if (!styleReady) return@LaunchedEffect
 
         routeLine?.let {
-            map.removePolyline(it)
+            try {
+                map.removePolyline(it)
+            } catch (_: Exception) {
+            }
+
             routeLine = null
         }
 
@@ -220,17 +325,24 @@ fun OpenStreetMapView(
         }
 
         try {
+
             val geometry = JSONObject(routeGeometry)
 
-            if (geometry.optString("type") != "LineString") {
+            if (
+                geometry.optString("type") != "LineString"
+            ) {
                 return@LaunchedEffect
             }
 
-            val coordinates = geometry.getJSONArray("coordinates")
+            val coordinates =
+                geometry.getJSONArray("coordinates")
+
             val points = mutableListOf<LatLng>()
 
             for (index in 0 until coordinates.length()) {
-                val coordinate = coordinates.getJSONArray(index)
+
+                val coordinate =
+                    coordinates.getJSONArray(index)
 
                 val lon = coordinate.getDouble(0)
                 val lat = coordinate.getDouble(1)
@@ -239,24 +351,51 @@ fun OpenStreetMapView(
                     lat in -90.0..90.0 &&
                     lon in -180.0..180.0
                 ) {
-                    points.add(LatLng(lat, lon))
+                    points.add(
+                        LatLng(lat, lon)
+                    )
                 }
             }
 
             if (points.size >= 2) {
+
                 routeLine = map.addPolyline(
                     PolylineOptions()
                         .addAll(points)
-                        .color(android.graphics.Color.CYAN)
-                        .width(5f)
+                        .color(
+                            android.graphics.Color.rgb(
+                                0,
+                                209,
+                                178
+                            )
+                        )
+                        .width(6f)
+                )
+
+                // Paparkan keseluruhan laluan.
+                val bounds =
+                    org.maplibre.android.geometry.LatLngBounds
+                        .fromLatLngs(points)
+
+                map.animateCamera(
+                    CameraUpdateFactory.newLatLngBounds(
+                        bounds,
+                        70
+                    ),
+                    700
                 )
             }
-        } catch (_: Exception) {
-            routeLine = null
+
+        } catch (error: Exception) {
+            mapError =
+                error.message ?: "Gagal memaparkan laluan."
         }
     }
 
-    // Pusatkan semula peta.
+    // =====================================================
+    // BUTANG PUSAT GPS
+    // =====================================================
+
     LaunchedEffect(
         recenterSignal,
         mapInstance,
@@ -264,32 +403,113 @@ fun OpenStreetMapView(
         latitude,
         longitude
     ) {
-        if (recenterSignal <= 0 || !styleReady) {
+
+        if (recenterSignal <= 0) {
             return@LaunchedEffect
         }
 
         val map = mapInstance ?: return@LaunchedEffect
 
-        if (
-            latitude !in -90.0..90.0 ||
-            longitude !in -180.0..180.0
-        ) {
+        if (!styleReady || !validLocation) {
             return@LaunchedEffect
         }
 
-        map.animateCamera(
-            CameraUpdateFactory.newLatLngZoom(
-                LatLng(latitude, longitude),
-                15.0
-            ),
-            500
-        )
+        try {
+
+            map.animateCamera(
+                CameraUpdateFactory.newLatLngZoom(
+                    LatLng(latitude, longitude),
+                    16.0
+                ),
+                600
+            )
+
+        } catch (error: Exception) {
+            mapError =
+                error.message ?: "Gagal memusatkan GPS."
+        }
     }
 
-    AndroidView(
-        factory = {
-            mapView
-        },
+    // =====================================================
+    // PAPARAN MAP
+    // =====================================================
+
+    Box(
         modifier = modifier
-    )
+            .background(MapBackground)
+    ) {
+
+        AndroidView(
+            factory = {
+                mapView
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Status peta.
+        if (!styleReady) {
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .background(
+                        MapBackground.copy(alpha = 0.85f),
+                        RoundedCornerShape(12.dp)
+                    )
+                    .padding(
+                        horizontal = 18.dp,
+                        vertical = 12.dp
+                    )
+            ) {
+                Text(
+                    text = if (mapError.isNotBlank()) {
+                        "PETA TIDAK DAPAT DIMUATKAN"
+                    } else {
+                        "MEMUATKAN PETA..."
+                    },
+                    color = if (mapError.isNotBlank()) {
+                        Color(0xFFFFB45E)
+                    } else {
+                        MapAccent
+                    },
+                    fontSize = 11.sp
+                )
+            }
+        }
+
+        // Status lokasi.
+        if (styleReady && !validLocation) {
+
+            Text(
+                text = "MENUNGGU KOORDINAT GPS",
+                color = MapText,
+                fontSize = 10.sp,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(12.dp)
+                    .background(
+                        MapBackground.copy(alpha = 0.85f),
+                        RoundedCornerShape(8.dp)
+                    )
+                    .padding(9.dp)
+            )
+        }
+
+        if (mapError.isNotBlank() && styleReady) {
+
+            Text(
+                text = mapError,
+                color = Color(0xFFFFB45E),
+                fontSize = 9.sp,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(10.dp)
+                    .background(
+                        MapBackground.copy(alpha = 0.9f),
+                        RoundedCornerShape(8.dp)
+                    )
+                    .padding(8.dp)
+            )
+        }
+    }
 }
