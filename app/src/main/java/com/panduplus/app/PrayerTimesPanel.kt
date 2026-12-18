@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -39,8 +40,11 @@ private val SolatAccent = Color(0xFF00D1B2)
 private val SolatWhite = Color(0xFFF4F8FA)
 private val SolatMuted = Color(0xFF91A5B3)
 private val SolatOrange = Color(0xFFFFB45E)
+private val SolatBlue = Color(0xFF58B9FF)
 
 private const val SOLAT_PREFS = "pandup_plus_prayer_cache"
+private const val MODE_AUTO = "AUTO"
+private const val MODE_MANUAL = "MANUAL"
 
 private data class PrayerDay(
     val day: Int,
@@ -57,6 +61,12 @@ private data class PrayerMonth(
     val days: List<PrayerDay>
 )
 
+private data class PrayerZone(
+    val code: String,
+    val state: String,
+    val district: String
+)
+
 private data class NextPrayer(
     val name: String,
     val epoch: Long
@@ -70,6 +80,31 @@ fun PrayerTimesPanel(
 ) {
     val context = LocalContext.current
 
+    val prefs = remember {
+        context.getSharedPreferences(
+            SOLAT_PREFS,
+            Context.MODE_PRIVATE
+        )
+    }
+
+    var mode by remember {
+        mutableStateOf(
+            prefs.getString("zone_mode", MODE_AUTO)
+                ?: MODE_AUTO
+        )
+    }
+
+    var manualZone by remember {
+        mutableStateOf(
+            prefs.getString("manual_zone", "")
+                ?: ""
+        )
+    }
+
+    var zones by remember {
+        mutableStateOf<List<PrayerZone>>(emptyList())
+    }
+
     var schedule by remember {
         mutableStateOf<PrayerMonth?>(null)
     }
@@ -78,16 +113,34 @@ fun PrayerTimesPanel(
         mutableStateOf(true)
     }
 
+    var zonesLoading by remember {
+        mutableStateOf(true)
+    }
+
     var error by remember {
         mutableStateOf("")
     }
 
+    var zoneError by remember {
+        mutableStateOf("")
+    }
+
     var retryKey by remember {
-        mutableStateOf(0)
+        mutableIntStateOf(0)
+    }
+
+    var showZonePicker by remember {
+        mutableStateOf(false)
+    }
+
+    var stateFilter by remember {
+        mutableStateOf("Semua negeri")
     }
 
     var now by remember {
-        mutableLongStateOf(System.currentTimeMillis() / 1000L)
+        mutableLongStateOf(
+            System.currentTimeMillis() / 1000L
+        )
     }
 
     LaunchedEffect(Unit) {
@@ -97,29 +150,78 @@ fun PrayerTimesPanel(
         }
     }
 
-    LaunchedEffect(latitude, longitude, retryKey) {
+    // Muatkan senarai zon JAKIM.
+    LaunchedEffect(Unit) {
+        zonesLoading = true
+
+        try {
+            zones = fetchPrayerZones(context)
+            zoneError = ""
+
+            if (
+                manualZone.isNotBlank() &&
+                zones.none { it.code == manualZone }
+            ) {
+                manualZone = ""
+                prefs.edit()
+                    .remove("manual_zone")
+                    .apply()
+            }
+        } catch (e: Exception) {
+            zoneError = "Senarai zon tidak dapat dimuatkan."
+        }
+
+        zonesLoading = false
+    }
+
+    // Dapatkan jadual mengikut GPS atau zon manual.
+    LaunchedEffect(
+        latitude,
+        longitude,
+        mode,
+        manualZone,
+        retryKey
+    ) {
         loading = true
         error = ""
 
         try {
-            schedule = fetchPrayerMonth(
-                context = context,
-                latitude = latitude,
-                longitude = longitude
-            )
+            schedule = if (mode == MODE_MANUAL) {
+                if (manualZone.isBlank()) {
+                    null
+                } else {
+                    fetchPrayerMonthByZone(
+                        context,
+                        manualZone
+                    )
+                }
+            } else {
+                fetchPrayerMonthByGps(
+                    context,
+                    latitude,
+                    longitude
+                )
+            }
 
             if (schedule == null) {
-                error = "Jadual waktu solat tidak tersedia."
+                error = if (
+                    mode == MODE_MANUAL &&
+                    manualZone.isBlank()
+                ) {
+                    "Sila pilih zon JAKIM terlebih dahulu."
+                } else {
+                    "Jadual waktu solat tidak tersedia."
+                }
             }
         } catch (e: Exception) {
             schedule = null
-            error = "Tidak dapat memuatkan waktu solat. Semak internet dan lokasi GPS."
+            error = "Tidak dapat memuatkan jadual. Semak internet dan cuba semula."
         }
 
         loading = false
     }
 
-    val todayCalendar = remember(now) {
+    val calendar = remember(now) {
         Calendar.getInstance(
             TimeZone.getTimeZone("Asia/Kuala_Lumpur")
         ).apply {
@@ -127,14 +229,27 @@ fun PrayerTimesPanel(
         }
     }
 
-    val today = todayCalendar.get(Calendar.DAY_OF_MONTH)
+    val today = calendar.get(Calendar.DAY_OF_MONTH)
 
     val todaySchedule = schedule?.days?.firstOrNull {
         it.day == today
     }
 
-    val nextPrayer = remember(todaySchedule, schedule, now) {
+    val nextPrayer = remember(
+        schedule,
+        todaySchedule,
+        now
+    ) {
         findNextPrayer(schedule, todaySchedule, now)
+    }
+
+    val activeZoneCode = when (mode) {
+        MODE_MANUAL -> manualZone
+        else -> schedule?.zone ?: ""
+    }
+
+    val activeZone = zones.firstOrNull {
+        it.code.equals(activeZoneCode, ignoreCase = true)
     }
 
     AlertDialog(
@@ -156,7 +271,7 @@ fun PrayerTimesPanel(
                     )
 
                     Text(
-                        "Jadual harian dan kedudukan matahari",
+                        "PanduPlus Smart Cockpit",
                         color = SolatMuted,
                         fontSize = 10.sp
                     )
@@ -171,16 +286,43 @@ fun PrayerTimesPanel(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 560.dp)
+                    .heightIn(max = 570.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+
+                // PILIHAN MOD ZON
+                ZoneModeCard(
+                    mode = mode,
+                    onModeChange = {
+                        mode = it
+                        prefs.edit()
+                            .putString("zone_mode", it)
+                            .apply()
+                    },
+                    onChooseZone = {
+                        showZonePicker = true
+                    },
+                    selectedZone = manualZone,
+                    zonesLoading = zonesLoading
+                )
+
+                // MAKLUMAT ZON DAN GPS
+                ZoneDetailsCard(
+                    mode = mode,
+                    zoneCode = activeZoneCode,
+                    zone = activeZone,
+                    latitude = latitude,
+                    longitude = longitude,
+                    zoneError = zoneError
+                )
+
                 when {
                     loading -> {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(160.dp),
+                                .height(150.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             CircularProgressIndicator(
@@ -190,13 +332,6 @@ fun PrayerTimesPanel(
                     }
 
                     todaySchedule != null -> {
-                        Text(
-                            "ZON ${schedule?.zone ?: "--"}",
-                            color = SolatMuted,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-
                         nextPrayer?.let {
                             CountdownCard(
                                 prayer = it,
@@ -271,7 +406,6 @@ fun PrayerTimesPanel(
 
                         Button(
                             onClick = {
-                                loading = true
                                 retryKey++
                             },
                             colors = ButtonDefaults.buttonColors(
@@ -283,10 +417,404 @@ fun PrayerTimesPanel(
                         }
                     }
                 }
+
+                Text(
+                    "Data waktu solat: API Waktu Solat. " +
+                        "Grafik matahari menunjukkan anggaran perjalanan siang berdasarkan Syuruk hingga Maghrib.",
+                    color = SolatMuted,
+                    fontSize = 9.sp
+                )
             }
         },
         confirmButton = {}
     )
+
+    // DIALOG PILIH ZON
+    if (showZonePicker) {
+        AlertDialog(
+            onDismissRequest = {
+                showZonePicker = false
+            },
+            containerColor = SolatBg,
+            title = {
+                Text(
+                    "PILIH ZON JAKIM",
+                    color = SolatAccent,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (zonesLoading) {
+                        CircularProgressIndicator(
+                            color = SolatAccent
+                        )
+                    } else if (zones.isEmpty()) {
+                        Text(
+                            zoneError.ifBlank {
+                                "Senarai zon belum tersedia."
+                            },
+                            color = SolatOrange
+                        )
+                    } else {
+                        val states = zones
+                            .map { it.state }
+                            .filter { it.isNotBlank() }
+                            .distinct()
+                            .sorted()
+
+                        var expanded by remember {
+                            mutableStateOf(false)
+                        }
+
+                        Box {
+                            OutlinedButton(
+                                onClick = {
+                                    expanded = true
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    stateFilter,
+                                    color = SolatWhite
+                                )
+                            }
+
+                            DropdownMenu(
+                                expanded = expanded,
+                                onDismissRequest = {
+                                    expanded = false
+                                }
+                            ) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text("Semua negeri")
+                                    },
+                                    onClick = {
+                                        stateFilter = "Semua negeri"
+                                        expanded = false
+                                    }
+                                )
+
+                                states.forEach { state ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(state)
+                                        },
+                                        onClick = {
+                                            stateFilter = state
+                                            expanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        val filteredZones = if (
+                            stateFilter == "Semua negeri"
+                        ) {
+                            zones
+                        } else {
+                            zones.filter {
+                                it.state.equals(
+                                    stateFilter,
+                                    ignoreCase = true
+                                )
+                            }
+                        }
+
+                        filteredZones.forEach { zone ->
+                            Surface(
+                                onClick = {
+                                    manualZone = zone.code
+
+                                    prefs.edit()
+                                        .putString(
+                                            "manual_zone",
+                                            zone.code
+                                        )
+                                        .putString(
+                                            "manual_state",
+                                            zone.state
+                                        )
+                                        .apply()
+
+                                    mode = MODE_MANUAL
+
+                                    prefs.edit()
+                                        .putString(
+                                            "zone_mode",
+                                            MODE_MANUAL
+                                        )
+                                        .apply()
+
+                                    showZonePicker = false
+                                },
+                                color = if (
+                                    manualZone == zone.code
+                                ) {
+                                    SolatAccent.copy(alpha = 0.16f)
+                                } else {
+                                    SolatPanel
+                                },
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(11.dp)
+                                ) {
+                                    Text(
+                                        "${zone.code} - ${zone.state}",
+                                        color = SolatWhite,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp
+                                    )
+
+                                    Text(
+                                        zone.district.ifBlank {
+                                            "Kawasan tidak dinyatakan"
+                                        },
+                                        color = SolatMuted,
+                                        fontSize = 10.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showZonePicker = false
+                    }
+                ) {
+                    Text("TUTUP", color = SolatAccent)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ZoneModeCard(
+    mode: String,
+    onModeChange: (String) -> Unit,
+    onChooseZone: () -> Unit,
+    selectedZone: String,
+    zonesLoading: Boolean
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                SolatPanel,
+                RoundedCornerShape(14.dp)
+            )
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            "TETAPAN ZON WAKTU SOLAT",
+            color = SolatAccent,
+            fontWeight = FontWeight.Bold,
+            fontSize = 10.sp
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(
+                selected = mode == MODE_AUTO,
+                onClick = {
+                    onModeChange(MODE_AUTO)
+                },
+                label = {
+                    Text("Automatik GPS")
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = SolatAccent,
+                    selectedLabelColor = SolatBg
+                )
+            )
+
+            FilterChip(
+                selected = mode == MODE_MANUAL,
+                onClick = {
+                    onModeChange(MODE_MANUAL)
+                },
+                label = {
+                    Text("Manual")
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = SolatAccent,
+                    selectedLabelColor = SolatBg
+                )
+            )
+        }
+
+        if (mode == MODE_MANUAL) {
+            OutlinedButton(
+                onClick = onChooseZone,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    if (selectedZone.isBlank()) {
+                        if (zonesLoading) {
+                            "Memuatkan senarai zon..."
+                        } else {
+                            "PILIH ZON JAKIM"
+                        }
+                    } else {
+                        "ZON DIPILIH: $selectedZone  |  TUKAR"
+                    },
+                    color = SolatWhite,
+                    fontSize = 11.sp
+                )
+            }
+        } else {
+            Text(
+                "Zon ditentukan secara automatik berdasarkan koordinat GPS telefon.",
+                color = SolatMuted,
+                fontSize = 10.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun ZoneDetailsCard(
+    mode: String,
+    zoneCode: String,
+    zone: PrayerZone?,
+    latitude: Double,
+    longitude: Double,
+    zoneError: String
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                SolatPanel,
+                RoundedCornerShape(14.dp)
+            )
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "MAKLUMAT GEOGRAFI ZON",
+                color = SolatAccent,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+
+            Text(
+                if (mode == MODE_AUTO) "GPS AUTO" else "MANUAL",
+                color = SolatBlue,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        ZoneInfoRow(
+            "Kod zon JAKIM",
+            zoneCode.ifBlank { "Belum dikenal pasti" }
+        )
+
+        ZoneInfoRow(
+            "Negeri",
+            zone?.state?.ifBlank { "Tidak dinyatakan" }
+                ?: "Maklumat belum tersedia"
+        )
+
+        ZoneInfoRow(
+            "Daerah / kawasan liputan",
+            zone?.district?.ifBlank {
+                "Maklumat kawasan belum tersedia"
+            } ?: "Maklumat belum tersedia"
+        )
+
+        if (mode == MODE_AUTO) {
+            Divider(
+                color = SolatMuted.copy(alpha = 0.25f)
+            )
+
+            ZoneInfoRow(
+                "Latitud",
+                String.format(Locale.US, "%.6f", latitude)
+            )
+
+            ZoneInfoRow(
+                "Longitud",
+                String.format(Locale.US, "%.6f", longitude)
+            )
+
+            Text(
+                if (
+                    latitude == 0.0 &&
+                    longitude == 0.0
+                ) {
+                    "Menunggu koordinat GPS..."
+                } else {
+                    "Koordinat diterima daripada aplikasi."
+                },
+                color = SolatMuted,
+                fontSize = 9.sp
+            )
+        } else {
+            Text(
+                "Zon manual digunakan. Koordinat GPS tidak menentukan zon dalam mod ini.",
+                color = SolatMuted,
+                fontSize = 9.sp
+            )
+        }
+
+        if (zoneError.isNotBlank()) {
+            Text(
+                zoneError,
+                color = SolatOrange,
+                fontSize = 9.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun ZoneInfoRow(
+    label: String,
+    value: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(
+            label,
+            color = SolatMuted,
+            fontSize = 10.sp,
+            modifier = Modifier.weight(0.9f)
+        )
+
+        Text(
+            value,
+            color = SolatWhite,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1.1f)
+        )
+    }
 }
 
 @Composable
@@ -384,22 +912,20 @@ private fun SunPositionGraphic(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(105.dp)
+                .height(115.dp)
         ) {
             val left = 22f
             val right = size.width - 22f
-            val base = size.height - 12f
-            val top = 8f
+            val base = size.height - 14f
+            val top = 12f
 
             val arc = Path().apply {
                 moveTo(left, base)
-
-                // Gunakan cubicTo untuk melukis lengkung matahari.
                 cubicTo(
                     left,
-                    top - 20f,
+                    top - 15f,
                     right,
-                    top - 20f,
+                    top - 15f,
                     right,
                     base
                 )
@@ -407,12 +933,12 @@ private fun SunPositionGraphic(
 
             drawPath(
                 path = arc,
-                color = SolatMuted,
+                color = SolatMuted.copy(alpha = 0.8f),
                 style = Stroke(width = 3f)
             )
 
             drawLine(
-                color = SolatMuted.copy(alpha = 0.5f),
+                color = SolatMuted.copy(alpha = 0.35f),
                 start = Offset(left, base),
                 end = Offset(right, base),
                 strokeWidth = 2f
@@ -426,30 +952,34 @@ private fun SunPositionGraphic(
                 )
 
             drawCircle(
+                color = SolatOrange.copy(alpha = 0.25f),
+                radius = 17f,
+                center = Offset(sunX, sunY)
+            )
+
+            drawCircle(
                 color = SolatOrange,
-                radius = 7f,
+                radius = 10f,
+                center = Offset(sunX, sunY)
+            )
+
+            drawCircle(
+                color = Color.White,
+                radius = 3.5f,
+                center = Offset(sunX, sunY)
+            )
+
+            drawCircle(
+                color = SolatAccent,
+                radius = 4f,
                 center = Offset(left, base)
             )
 
             drawCircle(
                 color = SolatOrange,
-                radius = 7f,
+                radius = 4f,
                 center = Offset(right, base)
             )
-
-            if (isDaylight) {
-                drawCircle(
-                    color = SolatOrange,
-                    radius = 11f,
-                    center = Offset(sunX, sunY)
-                )
-
-                drawCircle(
-                    color = Color.White,
-                    radius = 4f,
-                    center = Offset(sunX, sunY)
-                )
-            }
         }
 
         Row(
@@ -458,7 +988,7 @@ private fun SunPositionGraphic(
         ) {
             Column {
                 Text(
-                    "TERBIT",
+                    "SYURUK",
                     color = SolatMuted,
                     fontSize = 9.sp
                 )
@@ -484,7 +1014,7 @@ private fun SunPositionGraphic(
                     if (isDaylight) {
                         "${(progress * 100).toInt()}% perjalanan siang"
                     } else {
-                        "Matahari di luar laluan siang"
+                        "Di luar tempoh siang"
                     },
                     color = SolatMuted,
                     fontSize = 9.sp
@@ -495,7 +1025,7 @@ private fun SunPositionGraphic(
                 horizontalAlignment = Alignment.End
             ) {
                 Text(
-                    "TERBENAM",
+                    "MAGHRIB",
                     color = SolatMuted,
                     fontSize = 9.sp
                 )
@@ -575,6 +1105,258 @@ private fun PrayerTimeRow(
     }
 }
 
+private suspend fun fetchPrayerZones(
+    context: Context
+): List<PrayerZone> = withContext(Dispatchers.IO) {
+
+    val prefs = context.getSharedPreferences(
+        SOLAT_PREFS,
+        Context.MODE_PRIVATE
+    )
+
+    val cached = prefs.getString("zones_cache", null)
+
+    val raw = if (!cached.isNullOrBlank()) {
+        cached
+    } else {
+        val response = httpGet(
+            "https://api.waktusolat.app/zones"
+        )
+
+        prefs.edit()
+            .putString("zones_cache", response)
+            .apply()
+
+        response
+    }
+
+    val root = raw.trim()
+
+    val array = when {
+        root.startsWith("[") -> JSONArray(root)
+
+        root.startsWith("{") -> {
+            val obj = JSONObject(root)
+
+            obj.optJSONArray("zones")
+                ?: obj.optJSONArray("data")
+                ?: obj.optJSONArray("results")
+                ?: JSONArray()
+        }
+
+        else -> JSONArray()
+    }
+
+    val result = mutableListOf<PrayerZone>()
+
+    for (i in 0 until array.length()) {
+        val item = array.optJSONObject(i) ?: continue
+
+        val code = item.optString(
+            "jakimCode",
+            item.optString(
+                "zone",
+                item.optString("code", "")
+            )
+        ).trim()
+
+        val state = item.optString(
+            "negeri",
+            item.optString(
+                "state",
+                item.optString("name", "")
+            )
+        ).trim()
+
+        val district = item.optString(
+            "daerah",
+            item.optString(
+                "district",
+                item.optString(
+                    "area",
+                    item.optString("kawasan", "")
+                )
+            )
+        ).trim()
+
+        if (code.isNotBlank()) {
+            result.add(
+                PrayerZone(
+                    code = code,
+                    state = state,
+                    district = district
+                )
+            )
+        }
+    }
+
+    result.distinctBy { it.code }
+        .sortedBy { it.code }
+}
+
+private suspend fun fetchPrayerMonthByGps(
+    context: Context,
+    latitude: Double,
+    longitude: Double
+): PrayerMonth = withContext(Dispatchers.IO) {
+
+    require(latitude in -90.0..90.0)
+    require(longitude in -180.0..180.0)
+
+    val calendar = Calendar.getInstance(
+        TimeZone.getTimeZone("Asia/Kuala_Lumpur")
+    )
+
+    val year = calendar.get(Calendar.YEAR)
+    val month = calendar.get(Calendar.MONTH) + 1
+
+    val locationKey = String.format(
+        Locale.US,
+        "%.2f_%.2f",
+        latitude,
+        longitude
+    ).replace('.', '_')
+
+    val cacheKey = "prayer_gps_${locationKey}_${year}_${month}"
+
+    fetchAndParsePrayerMonth(
+        context,
+        cacheKey,
+        "https://api.waktusolat.app/v2/solat/gps/" +
+            "$latitude/$longitude?year=$year&month=$month"
+    )
+}
+
+private suspend fun fetchPrayerMonthByZone(
+    context: Context,
+    zone: String
+): PrayerMonth = withContext(Dispatchers.IO) {
+
+    require(zone.matches(Regex("[A-Za-z0-9_-]+"))) {
+        "Kod zon tidak sah"
+    }
+
+    val calendar = Calendar.getInstance(
+        TimeZone.getTimeZone("Asia/Kuala_Lumpur")
+    )
+
+    val year = calendar.get(Calendar.YEAR)
+    val month = calendar.get(Calendar.MONTH) + 1
+
+    val cacheKey = "prayer_zone_${zone}_${year}_${month}"
+
+    fetchAndParsePrayerMonth(
+        context,
+        cacheKey,
+        "https://api.waktusolat.app/v2/solat/" +
+            "$zone?year=$year&month=$month"
+    )
+}
+
+private suspend fun fetchAndParsePrayerMonth(
+    context: Context,
+    cacheKey: String,
+    url: String
+): PrayerMonth = withContext(Dispatchers.IO) {
+
+    val prefs = context.getSharedPreferences(
+        SOLAT_PREFS,
+        Context.MODE_PRIVATE
+    )
+
+    val cachedJson = prefs.getString(cacheKey, null)
+
+    val cachedAt = prefs.getLong(
+        "${cacheKey}_time",
+        0L
+    )
+
+    val rawJson = if (
+        cachedJson != null &&
+        System.currentTimeMillis() - cachedAt <
+        24L * 60L * 60L * 1000L
+    ) {
+        cachedJson
+    } else {
+        val response = httpGet(url)
+
+        prefs.edit()
+            .putString(cacheKey, response)
+            .putLong(
+                "${cacheKey}_time",
+                System.currentTimeMillis()
+            )
+            .apply()
+
+        response
+    }
+
+    val root = JSONObject(rawJson)
+
+    val zone = root.optString(
+        "zone",
+        root.optString("jakimCode", "")
+    )
+
+    val prayers = root.optJSONArray("prayers")
+        ?: error("Data jadual solat tidak sah")
+
+    val days = mutableListOf<PrayerDay>()
+
+    for (i in 0 until prayers.length()) {
+        val item = prayers.optJSONObject(i) ?: continue
+
+        days.add(
+            PrayerDay(
+                day = item.optInt("day"),
+                fajr = item.optLong("fajr"),
+                syuruk = item.optLong("syuruk"),
+                dhuhr = item.optLong("dhuhr"),
+                asr = item.optLong("asr"),
+                maghrib = item.optLong("maghrib"),
+                isha = item.optLong("isha")
+            )
+        )
+    }
+
+    check(days.isNotEmpty()) {
+        "Jadual waktu solat kosong"
+    }
+
+    PrayerMonth(
+        zone = zone,
+        days = days
+    )
+}
+
+private fun httpGet(url: String): String {
+    val connection =
+        URL(url).openConnection() as HttpURLConnection
+
+    connection.connectTimeout = 15000
+    connection.readTimeout = 15000
+    connection.requestMethod = "GET"
+
+    connection.setRequestProperty(
+        "Accept",
+        "application/json"
+    )
+
+    return try {
+        val status = connection.responseCode
+
+        check(status in 200..299) {
+            "API HTTP $status"
+        }
+
+        connection.inputStream
+            .bufferedReader()
+            .use { it.readText() }
+    } finally {
+        connection.disconnect()
+    }
+}
+
 private fun findNextPrayer(
     month: PrayerMonth?,
     today: PrayerDay?,
@@ -613,125 +1395,6 @@ private fun findNextPrayer(
         .minByOrNull { it.epoch }
 }
 
-private suspend fun fetchPrayerMonth(
-    context: Context,
-    latitude: Double,
-    longitude: Double
-): PrayerMonth = withContext(Dispatchers.IO) {
-
-    require(latitude in -90.0..90.0)
-    require(longitude in -180.0..180.0)
-
-    val calendar = Calendar.getInstance(
-        TimeZone.getTimeZone("Asia/Kuala_Lumpur")
-    )
-
-    val year = calendar.get(Calendar.YEAR)
-    val month = calendar.get(Calendar.MONTH) + 1
-
-    // Cache diasingkan mengikut lokasi.
-    val locationKey = String.format(
-        Locale.US,
-        "%.2f_%.2f",
-        latitude,
-        longitude
-    ).replace('.', '_')
-
-    val cacheKey = "prayer_${locationKey}_${year}_${month}"
-
-    val prefs = context.getSharedPreferences(
-        SOLAT_PREFS,
-        Context.MODE_PRIVATE
-    )
-
-    val cachedJson = prefs.getString(cacheKey, null)
-    val cachedAt = prefs.getLong(
-        "${cacheKey}_time",
-        0L
-    )
-
-    val rawJson = if (
-        cachedJson != null &&
-        System.currentTimeMillis() - cachedAt <
-        24L * 60L * 60L * 1000L
-    ) {
-        cachedJson
-    } else {
-        val url =
-            "https://api.waktusolat.app/v2/solat/gps/" +
-                "$latitude/$longitude?year=$year&month=$month"
-
-        val connection =
-            URL(url).openConnection() as HttpURLConnection
-
-        connection.connectTimeout = 12000
-        connection.readTimeout = 12000
-        connection.requestMethod = "GET"
-        connection.setRequestProperty(
-            "Accept",
-            "application/json"
-        )
-
-        try {
-            val status = connection.responseCode
-
-            check(status in 200..299) {
-                "Waktu Solat API HTTP $status"
-            }
-
-            val response = connection.inputStream
-                .bufferedReader()
-                .use { it.readText() }
-
-            prefs.edit()
-                .putString(cacheKey, response)
-                .putLong(
-                    "${cacheKey}_time",
-                    System.currentTimeMillis()
-                )
-                .apply()
-
-            response
-        } finally {
-            connection.disconnect()
-        }
-    }
-
-    val root = JSONObject(rawJson)
-
-    val zone = root.optString("zone", "--")
-
-    val prayers = root.optJSONArray("prayers")
-        ?: error("Data jadual solat tidak sah")
-
-    val days = mutableListOf<PrayerDay>()
-
-    for (i in 0 until prayers.length()) {
-        val item = prayers.optJSONObject(i) ?: continue
-
-        days.add(
-            PrayerDay(
-                day = item.optInt("day"),
-                fajr = item.optLong("fajr"),
-                syuruk = item.optLong("syuruk"),
-                dhuhr = item.optLong("dhuhr"),
-                asr = item.optLong("asr"),
-                maghrib = item.optLong("maghrib"),
-                isha = item.optLong("isha")
-            )
-        )
-    }
-
-    check(days.isNotEmpty()) {
-        "Jadual waktu solat kosong"
-    }
-
-    PrayerMonth(
-        zone = zone,
-        days = days
-    )
-}
-
 private fun formatPrayerTime(epoch: Long): String {
     if (epoch <= 0L) return "--:--"
 
@@ -744,7 +1407,5 @@ private fun formatPrayerTime(epoch: Long): String {
         "Asia/Kuala_Lumpur"
     )
 
-    return formatter.format(
-        Date(epoch * 1000L)
-    )
+    return formatter.format(Date(epoch * 1000L))
 }
