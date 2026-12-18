@@ -1,7 +1,10 @@
 
 package com.panduplus.app
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -20,6 +23,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -79,6 +84,24 @@ fun PrayerTimesPanel(
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
+    val activity = remember(context) {
+        context.findActivity()
+    }
+
+    // Paksa paparan Waktu Solat ke landscape.
+    // Pulihkan orientasi asal apabila panel ditutup.
+    DisposableEffect(activity) {
+        val previousOrientation =
+            activity?.requestedOrientation
+                ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+
+        activity?.requestedOrientation =
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+
+        onDispose {
+            activity?.requestedOrientation = previousOrientation
+        }
+    }
 
     val prefs = remember {
         context.getSharedPreferences(
@@ -89,15 +112,13 @@ fun PrayerTimesPanel(
 
     var mode by remember {
         mutableStateOf(
-            prefs.getString("zone_mode", MODE_AUTO)
-                ?: MODE_AUTO
+            prefs.getString("zone_mode", MODE_AUTO) ?: MODE_AUTO
         )
     }
 
     var manualZone by remember {
         mutableStateOf(
-            prefs.getString("manual_zone", "")
-                ?: ""
+            prefs.getString("manual_zone", "") ?: ""
         )
     }
 
@@ -109,38 +130,17 @@ fun PrayerTimesPanel(
         mutableStateOf<PrayerMonth?>(null)
     }
 
-    var loading by remember {
-        mutableStateOf(true)
-    }
+    var loading by remember { mutableStateOf(true) }
+    var zonesLoading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf("") }
+    var zoneError by remember { mutableStateOf("") }
 
-    var zonesLoading by remember {
-        mutableStateOf(true)
-    }
-
-    var error by remember {
-        mutableStateOf("")
-    }
-
-    var zoneError by remember {
-        mutableStateOf("")
-    }
-
-    var retryKey by remember {
-        mutableIntStateOf(0)
-    }
-
-    var showZonePicker by remember {
-        mutableStateOf(false)
-    }
-
-    var stateFilter by remember {
-        mutableStateOf("Semua negeri")
-    }
+    var retryKey by remember { mutableIntStateOf(0) }
+    var showZonePicker by remember { mutableStateOf(false) }
+    var stateFilter by remember { mutableStateOf("Semua negeri") }
 
     var now by remember {
-        mutableLongStateOf(
-            System.currentTimeMillis() / 1000L
-        )
+        mutableLongStateOf(System.currentTimeMillis() / 1000L)
     }
 
     LaunchedEffect(Unit) {
@@ -153,7 +153,6 @@ fun PrayerTimesPanel(
     // Muatkan senarai zon JAKIM.
     LaunchedEffect(Unit) {
         zonesLoading = true
-
         try {
             zones = fetchPrayerZones(context)
             zoneError = ""
@@ -163,18 +162,15 @@ fun PrayerTimesPanel(
                 zones.none { it.code == manualZone }
             ) {
                 manualZone = ""
-                prefs.edit()
-                    .remove("manual_zone")
-                    .apply()
+                prefs.edit().remove("manual_zone").apply()
             }
         } catch (e: Exception) {
             zoneError = "Senarai zon tidak dapat dimuatkan."
         }
-
         zonesLoading = false
     }
 
-    // Dapatkan jadual mengikut GPS atau zon manual.
+    // Muatkan jadual waktu solat.
     LaunchedEffect(
         latitude,
         longitude,
@@ -190,10 +186,7 @@ fun PrayerTimesPanel(
                 if (manualZone.isBlank()) {
                     null
                 } else {
-                    fetchPrayerMonthByZone(
-                        context,
-                        manualZone
-                    )
+                    fetchPrayerMonthByZone(context, manualZone)
                 }
             } else {
                 fetchPrayerMonthByGps(
@@ -205,8 +198,7 @@ fun PrayerTimesPanel(
 
             if (schedule == null) {
                 error = if (
-                    mode == MODE_MANUAL &&
-                    manualZone.isBlank()
+                    mode == MODE_MANUAL && manualZone.isBlank()
                 ) {
                     "Sila pilih zon JAKIM terlebih dahulu."
                 } else {
@@ -235,201 +227,284 @@ fun PrayerTimesPanel(
         it.day == today
     }
 
-    val nextPrayer = remember(
-        schedule,
-        todaySchedule,
-        now
-    ) {
+    val nextPrayer = remember(schedule, todaySchedule, now) {
         findNextPrayer(schedule, todaySchedule, now)
     }
 
-    val activeZoneCode = when (mode) {
-        MODE_MANUAL -> manualZone
-        else -> schedule?.zone ?: ""
+    val activeZoneCode = if (mode == MODE_MANUAL) {
+        manualZone
+    } else {
+        schedule?.zone ?: ""
     }
 
     val activeZone = zones.firstOrNull {
         it.code.equals(activeZoneCode, ignoreCase = true)
     }
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onClose,
-        containerColor = SolatBg,
-        title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(
-                        "WAKTU SOLAT",
-                        color = SolatAccent,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-
-                    Text(
-                        "PanduPlus Smart Cockpit",
-                        color = SolatMuted,
-                        fontSize = 10.sp
-                    )
-                }
-
-                TextButton(onClick = onClose) {
-                    Text("TUTUP", color = SolatMuted)
-                }
-            }
-        },
-        text = {
-            Column(
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false
+        )
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = SolatBg
+        ) {
+            BoxWithConstraints(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 570.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .fillMaxSize()
+                    .padding(
+                        horizontal = 18.dp,
+                        vertical = 10.dp
+                    )
             ) {
+                val landscape = maxWidth > maxHeight
 
-                // PILIHAN MOD ZON
-                ZoneModeCard(
-                    mode = mode,
-                    onModeChange = {
-                        mode = it
-                        prefs.edit()
-                            .putString("zone_mode", it)
-                            .apply()
-                    },
-                    onChooseZone = {
-                        showZonePicker = true
-                    },
-                    selectedZone = manualZone,
-                    zonesLoading = zonesLoading
-                )
+                Column(
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    // HEADER
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                "WAKTU SOLAT",
+                                color = SolatAccent,
+                                fontSize = 21.sp,
+                                fontWeight = FontWeight.Black
+                            )
 
-                // MAKLUMAT ZON DAN GPS
-                ZoneDetailsCard(
-                    mode = mode,
-                    zoneCode = activeZoneCode,
-                    zone = activeZone,
-                    latitude = latitude,
-                    longitude = longitude,
-                    zoneError = zoneError
-                )
+                            Text(
+                                "PANDUPLUS SMART COCKPIT",
+                                color = SolatMuted,
+                                fontSize = 9.sp,
+                                letterSpacing = 2.sp
+                            )
+                        }
 
-                when {
-                    loading -> {
-                        Box(
+                        TextButton(onClick = onClose) {
+                            Text(
+                                "TUTUP  ✕",
+                                color = SolatOrange,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(
+                        color = SolatAccent.copy(alpha = 0.35f)
+                    )
+
+                    Spacer(Modifier.height(10.dp))
+
+                    if (landscape) {
+                        // LANDSCAPE: DUA RUANG UTAMA
+                        Row(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .height(150.dp),
-                            contentAlignment = Alignment.Center
+                                .fillMaxSize()
+                                .weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            CircularProgressIndicator(
-                                color = SolatAccent
-                            )
+                            // KIRI: ZON, GPS, COUNTDOWN DAN MATAHARI
+                            Column(
+                                modifier = Modifier
+                                    .weight(0.46f)
+                                    .fillMaxHeight()
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(9.dp)
+                            ) {
+                                ZoneModeCard(
+                                    mode = mode,
+                                    onModeChange = {
+                                        mode = it
+                                        prefs.edit()
+                                            .putString("zone_mode", it)
+                                            .apply()
+                                    },
+                                    onChooseZone = {
+                                        showZonePicker = true
+                                    },
+                                    selectedZone = manualZone,
+                                    zonesLoading = zonesLoading
+                                )
+
+                                ZoneDetailsCard(
+                                    mode = mode,
+                                    zoneCode = activeZoneCode,
+                                    zone = activeZone,
+                                    latitude = latitude,
+                                    longitude = longitude,
+                                    zoneError = zoneError
+                                )
+
+                                if (loading) {
+                                    LoadingCard()
+                                } else if (todaySchedule != null) {
+                                    nextPrayer?.let {
+                                        CountdownCard(
+                                            prayer = it,
+                                            now = now
+                                        )
+                                    }
+
+                                    SunPositionGraphic(
+                                        sunrise = todaySchedule.syuruk,
+                                        sunset = todaySchedule.maghrib,
+                                        now = now
+                                    )
+                                } else {
+                                    ErrorCard(
+                                        error = error,
+                                        onRetry = { retryKey++ }
+                                    )
+                                }
+                            }
+
+                            // KANAN: JADUAL WAKTU SOLAT
+                            Column(
+                                modifier = Modifier
+                                    .weight(0.54f)
+                                    .fillMaxHeight()
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(9.dp)
+                            ) {
+                                Text(
+                                    "JADUAL WAKTU SOLAT HARI INI",
+                                    color = SolatAccent,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+
+                                if (loading) {
+                                    LoadingCard()
+                                } else if (todaySchedule != null) {
+                                    PrayerTimeRow(
+                                        "Subuh",
+                                        todaySchedule.fajr,
+                                        nextPrayer,
+                                        now
+                                    )
+
+                                    PrayerTimeRow(
+                                        "Syuruk",
+                                        todaySchedule.syuruk,
+                                        null,
+                                        now
+                                    )
+
+                                    PrayerTimeRow(
+                                        "Zohor",
+                                        todaySchedule.dhuhr,
+                                        nextPrayer,
+                                        now
+                                    )
+
+                                    PrayerTimeRow(
+                                        "Asar",
+                                        todaySchedule.asr,
+                                        nextPrayer,
+                                        now
+                                    )
+
+                                    PrayerTimeRow(
+                                        "Maghrib",
+                                        todaySchedule.maghrib,
+                                        nextPrayer,
+                                        now
+                                    )
+
+                                    PrayerTimeRow(
+                                        "Isyak",
+                                        todaySchedule.isha,
+                                        nextPrayer,
+                                        now
+                                    )
+                                } else {
+                                    ErrorCard(
+                                        error = error,
+                                        onRetry = { retryKey++ }
+                                    )
+                                }
+
+                                Text(
+                                    "Data: API Waktu Solat. Masa menggunakan zon waktu Malaysia.",
+                                    color = SolatMuted,
+                                    fontSize = 9.sp
+                                )
+                            }
                         }
-                    }
-
-                    todaySchedule != null -> {
-                        nextPrayer?.let {
-                            CountdownCard(
-                                prayer = it,
-                                now = now
-                            )
-                        }
-
-                        SunPositionGraphic(
-                            sunrise = todaySchedule.syuruk,
-                            sunset = todaySchedule.maghrib,
-                            now = now
-                        )
-
-                        Text(
-                            "JADUAL WAKTU SOLAT HARI INI",
-                            color = SolatAccent,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-
-                        PrayerTimeRow(
-                            "Subuh",
-                            todaySchedule.fajr,
-                            nextPrayer,
-                            now
-                        )
-
-                        PrayerTimeRow(
-                            "Syuruk",
-                            todaySchedule.syuruk,
-                            null,
-                            now
-                        )
-
-                        PrayerTimeRow(
-                            "Zohor",
-                            todaySchedule.dhuhr,
-                            nextPrayer,
-                            now
-                        )
-
-                        PrayerTimeRow(
-                            "Asar",
-                            todaySchedule.asr,
-                            nextPrayer,
-                            now
-                        )
-
-                        PrayerTimeRow(
-                            "Maghrib",
-                            todaySchedule.maghrib,
-                            nextPrayer,
-                            now
-                        )
-
-                        PrayerTimeRow(
-                            "Isyak",
-                            todaySchedule.isha,
-                            nextPrayer,
-                            now
-                        )
-                    }
-
-                    else -> {
-                        Text(
-                            error.ifBlank {
-                                "Data waktu solat belum tersedia."
-                            },
-                            color = SolatOrange,
-                            fontSize = 12.sp
-                        )
-
-                        Button(
-                            onClick = {
-                                retryKey++
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = SolatAccent,
-                                contentColor = SolatBg
-                            )
+                    } else {
+                        // PAPARAN SOKONGAN JIKA LANDSCAPE BELUM AKTIF
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .weight(1f)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("CUBA SEMULA")
+                            ZoneModeCard(
+                                mode = mode,
+                                onModeChange = {
+                                    mode = it
+                                    prefs.edit()
+                                        .putString("zone_mode", it)
+                                        .apply()
+                                },
+                                onChooseZone = {
+                                    showZonePicker = true
+                                },
+                                selectedZone = manualZone,
+                                zonesLoading = zonesLoading
+                            )
+
+                            ZoneDetailsCard(
+                                mode = mode,
+                                zoneCode = activeZoneCode,
+                                zone = activeZone,
+                                latitude = latitude,
+                                longitude = longitude,
+                                zoneError = zoneError
+                            )
+
+                            if (loading) {
+                                LoadingCard()
+                            } else if (todaySchedule != null) {
+                                nextPrayer?.let {
+                                    CountdownCard(it, now)
+                                }
+
+                                SunPositionGraphic(
+                                    todaySchedule.syuruk,
+                                    todaySchedule.maghrib,
+                                    now
+                                )
+
+                                PrayerSchedule(
+                                    todaySchedule,
+                                    nextPrayer,
+                                    now
+                                )
+                            } else {
+                                ErrorCard(
+                                    error = error,
+                                    onRetry = { retryKey++ }
+                                )
+                            }
                         }
                     }
                 }
-
-                Text(
-                    "Data waktu solat: API Waktu Solat. " +
-                        "Grafik matahari menunjukkan anggaran perjalanan siang berdasarkan Syuruk hingga Maghrib.",
-                    color = SolatMuted,
-                    fontSize = 9.sp
-                )
             }
-        },
-        confirmButton = {}
-    )
+        }
+    }
 
-    // DIALOG PILIH ZON
+    // DIALOG PEMILIHAN ZON JAKIM
     if (showZonePicker) {
         AlertDialog(
             onDismissRequest = {
@@ -475,9 +550,7 @@ fun PrayerTimesPanel(
 
                         Box {
                             OutlinedButton(
-                                onClick = {
-                                    expanded = true
-                                },
+                                onClick = { expanded = true },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
@@ -493,9 +566,7 @@ fun PrayerTimesPanel(
                                 }
                             ) {
                                 DropdownMenuItem(
-                                    text = {
-                                        Text("Semua negeri")
-                                    },
+                                    text = { Text("Semua negeri") },
                                     onClick = {
                                         stateFilter = "Semua negeri"
                                         expanded = false
@@ -504,9 +575,7 @@ fun PrayerTimesPanel(
 
                                 states.forEach { state ->
                                     DropdownMenuItem(
-                                        text = {
-                                            Text(state)
-                                        },
+                                        text = { Text(state) },
                                         onClick = {
                                             stateFilter = state
                                             expanded = false
@@ -535,30 +604,15 @@ fun PrayerTimesPanel(
                                     manualZone = zone.code
 
                                     prefs.edit()
-                                        .putString(
-                                            "manual_zone",
-                                            zone.code
-                                        )
-                                        .putString(
-                                            "manual_state",
-                                            zone.state
-                                        )
+                                        .putString("manual_zone", zone.code)
+                                        .putString("manual_state", zone.state)
+                                        .putString("zone_mode", MODE_MANUAL)
                                         .apply()
 
                                     mode = MODE_MANUAL
-
-                                    prefs.edit()
-                                        .putString(
-                                            "zone_mode",
-                                            MODE_MANUAL
-                                        )
-                                        .apply()
-
                                     showZonePicker = false
                                 },
-                                color = if (
-                                    manualZone == zone.code
-                                ) {
+                                color = if (manualZone == zone.code) {
                                     SolatAccent.copy(alpha = 0.16f)
                                 } else {
                                     SolatPanel
@@ -592,14 +646,84 @@ fun PrayerTimesPanel(
             },
             confirmButton = {
                 TextButton(
-                    onClick = {
-                        showZonePicker = false
-                    }
+                    onClick = { showZonePicker = false }
                 ) {
                     Text("TUTUP", color = SolatAccent)
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun PrayerSchedule(
+    day: PrayerDay,
+    next: NextPrayer?,
+    now: Long
+) {
+    Text(
+        "JADUAL WAKTU SOLAT HARI INI",
+        color = SolatAccent,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Bold
+    )
+
+    PrayerTimeRow("Subuh", day.fajr, next, now)
+    PrayerTimeRow("Syuruk", day.syuruk, null, now)
+    PrayerTimeRow("Zohor", day.dhuhr, next, now)
+    PrayerTimeRow("Asar", day.asr, next, now)
+    PrayerTimeRow("Maghrib", day.maghrib, next, now)
+    PrayerTimeRow("Isyak", day.isha, next, now)
+}
+
+@Composable
+private fun LoadingCard() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(100.dp)
+            .background(
+                SolatPanel,
+                RoundedCornerShape(14.dp)
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        CircularProgressIndicator(color = SolatAccent)
+    }
+}
+
+@Composable
+private fun ErrorCard(
+    error: String,
+    onRetry: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                SolatPanel,
+                RoundedCornerShape(14.dp)
+            )
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            error.ifBlank {
+                "Data waktu solat belum tersedia."
+            },
+            color = SolatOrange,
+            fontSize = 12.sp
+        )
+
+        Button(
+            onClick = onRetry,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = SolatAccent,
+                contentColor = SolatBg
+            )
+        ) {
+            Text("CUBA SEMULA")
+        }
     }
 }
 
@@ -634,12 +758,8 @@ private fun ZoneModeCard(
         ) {
             FilterChip(
                 selected = mode == MODE_AUTO,
-                onClick = {
-                    onModeChange(MODE_AUTO)
-                },
-                label = {
-                    Text("Automatik GPS")
-                },
+                onClick = { onModeChange(MODE_AUTO) },
+                label = { Text("Automatik GPS") },
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = SolatAccent,
                     selectedLabelColor = SolatBg
@@ -648,12 +768,8 @@ private fun ZoneModeCard(
 
             FilterChip(
                 selected = mode == MODE_MANUAL,
-                onClick = {
-                    onModeChange(MODE_MANUAL)
-                },
-                label = {
-                    Text("Manual")
-                },
+                onClick = { onModeChange(MODE_MANUAL) },
+                label = { Text("Manual") },
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = SolatAccent,
                     selectedLabelColor = SolatBg
@@ -740,14 +856,14 @@ private fun ZoneDetailsCard(
         )
 
         ZoneInfoRow(
-            "Daerah / kawasan liputan",
+            "Daerah / kawasan",
             zone?.district?.ifBlank {
                 "Maklumat kawasan belum tersedia"
             } ?: "Maklumat belum tersedia"
         )
 
         if (mode == MODE_AUTO) {
-            Divider(
+            HorizontalDivider(
                 color = SolatMuted.copy(alpha = 0.25f)
             )
 
@@ -762,10 +878,7 @@ private fun ZoneDetailsCard(
             )
 
             Text(
-                if (
-                    latitude == 0.0 &&
-                    longitude == 0.0
-                ) {
+                if (latitude == 0.0 && longitude == 0.0) {
                     "Menunggu koordinat GPS..."
                 } else {
                     "Koordinat diterima daripada aplikasi."
@@ -823,7 +936,6 @@ private fun CountdownCard(
     now: Long
 ) {
     val remaining = (prayer.epoch - now).coerceAtLeast(0L)
-
     val hours = remaining / 3600L
     val minutes = (remaining % 3600L) / 60L
     val seconds = remaining % 60L
@@ -835,7 +947,7 @@ private fun CountdownCard(
                 SolatPanel,
                 RoundedCornerShape(16.dp)
             )
-            .padding(16.dp),
+            .padding(14.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
@@ -843,8 +955,6 @@ private fun CountdownCard(
             color = SolatMuted,
             fontSize = 10.sp
         )
-
-        Spacer(Modifier.height(5.dp))
 
         Text(
             prayer.name,
@@ -862,7 +972,7 @@ private fun CountdownCard(
                 seconds
             ),
             color = SolatWhite,
-            fontSize = 32.sp,
+            fontSize = 30.sp,
             fontWeight = FontWeight.Black
         )
 
@@ -884,7 +994,7 @@ private fun SunPositionGraphic(
         (
             (now - sunrise).toFloat() /
                 (sunset - sunrise).toFloat()
-            ).coerceIn(0f, 1f)
+        ).coerceIn(0f, 1f)
     } else {
         0f
     }
@@ -907,12 +1017,10 @@ private fun SunPositionGraphic(
             fontWeight = FontWeight.Bold
         )
 
-        Spacer(Modifier.height(8.dp))
-
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(115.dp)
+                .height(105.dp)
         ) {
             val left = 22f
             val right = size.width - 22f
@@ -945,11 +1053,8 @@ private fun SunPositionGraphic(
             )
 
             val sunX = left + (right - left) * progress
-
             val sunY = base -
-                (base - top) * sin(
-                    Math.PI.toFloat() * progress
-                )
+                (base - top) * sin(Math.PI.toFloat() * progress)
 
             drawCircle(
                 color = SolatOrange.copy(alpha = 0.25f),
@@ -1059,18 +1164,18 @@ private fun PrayerTimeRow(
                 } else {
                     SolatPanel
                 },
-                RoundedCornerShape(9.dp)
+                RoundedCornerShape(12.dp)
             )
             .padding(
-                horizontal = 12.dp,
-                vertical = 9.dp
+                horizontal = 16.dp,
+                vertical = 13.dp
             ),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             name,
             color = if (isNext) SolatAccent else SolatWhite,
-            fontSize = 12.sp,
+            fontSize = 15.sp,
             fontWeight = if (isNext) {
                 FontWeight.Bold
             } else {
@@ -1083,11 +1188,11 @@ private fun PrayerTimeRow(
             Text(
                 "SETERUSNYA",
                 color = SolatAccent,
-                fontSize = 8.sp,
+                fontSize = 9.sp,
                 fontWeight = FontWeight.Bold
             )
 
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(10.dp))
         }
 
         Text(
@@ -1099,7 +1204,7 @@ private fun PrayerTimeRow(
             } else {
                 SolatWhite
             },
-            fontSize = 12.sp,
+            fontSize = 16.sp,
             fontWeight = FontWeight.Bold
         )
     }
@@ -1190,8 +1295,7 @@ private suspend fun fetchPrayerZones(
         }
     }
 
-    result.distinctBy { it.code }
-        .sortedBy { it.code }
+    result.distinctBy { it.code }.sortedBy { it.code }
 }
 
 private suspend fun fetchPrayerMonthByGps(
@@ -1408,4 +1512,15 @@ private fun formatPrayerTime(epoch: Long): String {
     )
 
     return formatter.format(Date(epoch * 1000L))
+}
+
+private fun Context.findActivity(): Activity? {
+    var current = this
+
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+
+    return null
 }
