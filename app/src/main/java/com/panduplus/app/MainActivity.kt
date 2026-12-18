@@ -196,7 +196,12 @@ private fun PanduPlusCockpit(
         mutableStateOf(false)
     }
 
-    // State navigasi dalaman PanduPlus.
+    // Paparan waktu solat.
+    var showPrayerTimes by remember {
+        mutableStateOf(false)
+    }
+
+    // Dialog navigasi.
     var showNavigationDialog by remember {
         mutableStateOf(false)
     }
@@ -252,7 +257,7 @@ private fun PanduPlusCockpit(
         }
     }
 
-    // Cuaca, waktu solat dan harga petrol.
+    // Cuaca, waktu solat ringkas dan harga petrol.
     LaunchedEffect(Unit) {
         while (true) {
             try {
@@ -332,7 +337,18 @@ private fun PanduPlusCockpit(
                             modifier = Modifier
                                 .weight(0.35f)
                                 .fillMaxHeight(),
-                            liveData = liveData
+                            liveData = liveData,
+                            onPrayerTimesClick = {
+                                if (gpsStatus != "GPS AKTIF") {
+                                    Toast.makeText(
+                                        context,
+                                        "GPS belum aktif. Koordinat lalai digunakan untuk jadual waktu solat.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+
+                                showPrayerTimes = true
+                            }
                         )
                     }
                 } else {
@@ -372,7 +388,18 @@ private fun PanduPlusCockpit(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(0.35f),
-                            liveData = liveData
+                            liveData = liveData,
+                            onPrayerTimesClick = {
+                                if (gpsStatus != "GPS AKTIF") {
+                                    Toast.makeText(
+                                        context,
+                                        "GPS belum aktif. Koordinat lalai digunakan untuk jadual waktu solat.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+
+                                showPrayerTimes = true
+                            }
                         )
                     }
                 }
@@ -382,6 +409,17 @@ private fun PanduPlusCockpit(
 
             CockpitFooter()
         }
+    }
+
+    // Paparan penuh waktu solat.
+    if (showPrayerTimes) {
+        PrayerTimesPanel(
+            latitude = reading.lat,
+            longitude = reading.lon,
+            onClose = {
+                showPrayerTimes = false
+            }
+        )
     }
 
     // Tetapan PanduPlus.
@@ -719,7 +757,8 @@ private fun MapPanel(
 @Composable
 private fun WidgetGrid(
     modifier: Modifier,
-    liveData: ExternalLiveData
+    liveData: ExternalLiveData,
+    onPrayerTimesClick: () -> Unit
 ) {
     Column(
         modifier = modifier,
@@ -745,8 +784,9 @@ private fun WidgetGrid(
                 title = "WAKTU SOLAT",
                 icon = "☪",
                 value = liveData.nextPrayerText,
-                subtitle = "Zon lalai WLY01",
-                accent = Accent
+                subtitle = "Sentuh untuk jadual penuh",
+                accent = Accent,
+                onClick = onPrayerTimesClick
             )
         }
 
@@ -784,7 +824,8 @@ private fun WidgetTile(
     icon: String,
     value: String,
     subtitle: String,
-    accent: Color
+    accent: Color,
+    onClick: (() -> Unit)? = null
 ) {
     Column(
         modifier = modifier
@@ -795,6 +836,15 @@ private fun WidgetTile(
                 1.dp,
                 Color(0xFF263B49),
                 RoundedCornerShape(17.dp)
+            )
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable {
+                        onClick()
+                    }
+                } else {
+                    Modifier
+                }
             )
             .padding(10.dp),
         verticalArrangement = Arrangement.SpaceBetween
@@ -833,7 +883,7 @@ private fun WidgetTile(
             subtitle,
             color = Muted,
             fontSize = 9.sp,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
     }
